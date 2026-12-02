@@ -16,7 +16,11 @@ import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.ShowMessageRequestParams
 import java.util.concurrent.CompletableFuture
 
-class MockLtexLanguageClient : LtexLanguageClient {
+// `configuration` is the ltex section the client answers workspace/configuration
+// with.
+class MockLtexLanguageClient(
+  private val configuration: JsonObject = JsonObject(),
+) : LtexLanguageClient {
   private val _publishDiagnosticsParamsList: MutableList<PublishDiagnosticsParams> = ArrayList()
   val publishDiagnosticsParamsList: List<PublishDiagnosticsParams>
     get() = _publishDiagnosticsParamsList
@@ -41,7 +45,7 @@ class MockLtexLanguageClient : LtexLanguageClient {
 
   override fun configuration(
     configurationParams: ConfigurationParams,
-  ): CompletableFuture<List<Any>> = CompletableFuture.completedFuture(listOf(JsonObject()))
+  ): CompletableFuture<List<Any>> = CompletableFuture.completedFuture(listOf(this.configuration))
 
   override fun ltexWorkspaceSpecificConfiguration(
     configurationParams: ConfigurationParams,

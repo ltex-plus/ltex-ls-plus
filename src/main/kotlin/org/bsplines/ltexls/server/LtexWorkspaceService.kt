@@ -12,15 +12,18 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.sun.management.OperatingSystemMXBean
+import org.bsplines.ltexls.settings.Settings
 import org.bsplines.ltexls.tools.FileIo
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import org.bsplines.ltexls.tools.Tools
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import org.eclipse.lsp4j.jsonrpc.CancelChecker
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures
 import org.eclipse.lsp4j.services.WorkspaceService
@@ -77,6 +80,15 @@ class LtexWorkspaceService(
   }
 
   override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
+  }
+
+  // The server advertises workspace folder change notifications. A relative ":"
+  // external file is resolved against the folder that contains the document, so
+  // in server-managed mode a change can change which file a document reads.
+  override fun didChangeWorkspaceFolders(params: DidChangeWorkspaceFoldersParams) {
+    val event: WorkspaceFoldersChangeEvent = params.event ?: return
+    this.languageServer.changeWorkspaceFolders(event.added.orEmpty(), event.removed.orEmpty())
+    if (this.languageServer.serverManagesExternalFiles) recheckAllDocuments()
   }
 
   override fun executeCommand(params: ExecuteCommandParams): CompletableFuture<Any> =
@@ -136,7 +148,7 @@ class LtexWorkspaceService(
     )
 
   // Appends each language's entries to the first external file configured for that
-  // setting/language (resolved during settings expansion, see Settings), then
+  // setting/language (recorded during settings expansion, see Settings), then
   // re-checks open documents. No external file for a language → warning; if nothing
   // could be written, the command fails.
   private fun executeAppendToExternalFileCommand(
@@ -149,6 +161,13 @@ class LtexWorkspaceService(
       arguments.get(argumentKey)?.takeIf { it.isJsonObject }?.asJsonObject
         ?: return failCommand(I18n.format("invalidCommandArguments", commandName))
     val settings = this.languageServer.settingsManager.settings
+    // A relative file is resolved as the check of the document resolved it when
+    // reading it: against the workspace folder that contains the document.
+    val workspaceFolderPath: Path? =
+      arguments
+        .get("uri")
+        ?.takeIf { it.isJsonPrimitive }
+        ?.let { this.languageServer.getWorkspaceFolderPath(it.asString) }
 
     var appendedAny = false
     var languageWithoutExternalFile: String? = null
@@ -165,7 +184,8 @@ class LtexWorkspaceService(
         continue
       }
 
-      if (appendEntriesToExternalFile(Paths.get(filePath), entries)) appendedAny = true
+      val path: Path = Settings.resolveExternalFilePath(filePath, workspaceFolderPath)
+      if (appendEntriesToExternalFile(path, entries)) appendedAny = true
     }
 
     if (!appendedAny && (languageWithoutExternalFile != null)) {
