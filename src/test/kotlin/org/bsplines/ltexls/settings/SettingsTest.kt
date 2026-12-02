@@ -158,7 +158,7 @@ class SettingsTest {
         _allDisabledRules = settings.getModifiedDisabledRules(setOf("disabledRules")),
       )
     assertEquals(setOf("disabledRules"), settings.disabledRules)
-    settings2 = compareSettings(settings, settings2, false)
+    settings2 = compareSettings(settings, settings2, true)
 
     settings =
       settings.copy(

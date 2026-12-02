@@ -48,6 +48,7 @@ class LanguageToolHttpServerUnreachableException(
   val reason: IOException,
 ) : RuntimeException(reason)
 
+@Suppress("TooManyFunctions")
 class LanguageToolHttpInterface(
   uriString: String,
   private val languageShortCode: String,
@@ -55,6 +56,7 @@ class LanguageToolHttpInterface(
   private val preferredVariants: List<String> = emptyList(),
 ) : LanguageToolInterface() {
   private val enabledRules: MutableList<String> = ArrayList()
+  private val disabledRules: MutableList<String> = ArrayList()
   private var httpClient: HttpClient = HttpClient.newHttpClient()
   private val uri: URI?
 
@@ -259,6 +261,10 @@ class LanguageToolHttpInterface(
       requestEntries["enabledRules"] = this.enabledRules.joinToString(",")
     }
 
+    if (this.disabledRules.isNotEmpty()) {
+      requestEntries["disabledRules"] = this.disabledRules.joinToString(",")
+    }
+
     val builder = StringBuilder()
 
     for ((requestKey: String, requestValue: String) in requestEntries) {
@@ -288,6 +294,14 @@ class LanguageToolHttpInterface(
 
   override fun enableRules(ruleIds: Set<String>) {
     this.enabledRules.addAll(ruleIds)
+  }
+
+  override fun disableRules(ruleIds: Set<String>) {
+    // A rule in both lists stays disabled, as with JLanguageTool.disableRules on the Java
+    // backend. The server would enable it: Tools.selectRules applies the request's
+    // enabledRules after its disabledRules.
+    this.enabledRules.removeAll(ruleIds)
+    this.disabledRules.addAll(ruleIds)
   }
 
   override fun enableEasterEgg() {
