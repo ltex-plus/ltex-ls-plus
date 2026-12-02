@@ -220,6 +220,11 @@ class LanguageToolJavaInterface(
     }
   }
 
+  override fun disableRules(ruleIds: Set<String>) {
+    val languageTool: JLanguageTool = (this.languageTool ?: return)
+    languageTool.disableRules(ruleIds.toList())
+  }
+
   override fun enableEasterEgg() {
     val languageTool: JLanguageTool = (this.languageTool ?: return)
 

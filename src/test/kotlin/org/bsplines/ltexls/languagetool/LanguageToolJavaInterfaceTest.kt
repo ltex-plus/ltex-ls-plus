@@ -217,6 +217,8 @@ class LanguageToolJavaInterfaceTest {
         "Tom isn't saved by Mary.\n",
       )
 
+      assertDisabledRuleDoesNotHideOtherMatches(settings)
+
       if (checkMotherTongue) {
         // mother tongue requires loading false-friends.xml, but loading of custom rules doesn't
         // seem to be supported by servers (only via the Java API)
@@ -228,6 +230,41 @@ class LanguageToolJavaInterfaceTest {
           "I'm holding my handy.\n",
         )
       }
+    }
+
+    // A disabled rule must not run at all. LanguageTool drops one of two overlapping
+    // matches; here it keeps the speller's match on "SQUIDs" over TOO_LONG_SENTENCE.
+    // If the speller ran and its match was discarded only afterwards, the sentence
+    // got no match at all (ltex-plus/ltex-ls-plus#229). Checked for a rule disabled
+    // in the settings and for one disabled by a magic comment.
+    private fun assertDisabledRuleDoesNotHideOtherMatches(settings: Settings) {
+      val longSentence =
+        "This is a very long sentence about SQUIDs which will not show a warning for some " +
+          "reason, even though it's really not giving the reader the time to breathe or " +
+          "collect their thoughts since it goes on and on for over 40 words.\n"
+      val pickySettings: Settings = settings.copy(_enablePickyRules = true)
+
+      assertEquals(
+        listOf("MORFOLOGIK_RULE_EN_US"),
+        checkDocument(pickySettings, longSentence).map { it.ruleId },
+      )
+      assertEquals(
+        listOf("TOO_LONG_SENTENCE"),
+        checkDocument(
+          pickySettings.copy(
+            _allDisabledRules =
+              pickySettings.getModifiedDisabledRules(setOf("MORFOLOGIK_RULE_EN_US")),
+          ),
+          longSentence,
+        ).map { it.ruleId },
+      )
+      assertEquals(
+        listOf("TOO_LONG_SENTENCE"),
+        checkDocument(
+          pickySettings,
+          "% LTeX: rules-=MORFOLOGIK_RULE_EN_US\n$longSentence",
+        ).map { it.ruleId },
+      )
     }
   }
 }

@@ -355,7 +355,7 @@ class DocumentCheckerTest {
         """
         # Magic comments
 
-        <!-- LTeX: loglevel=finest rules-=CONSECUTIVE_SPACES -->
+        <!-- LTeX: loglevel=finest rules-=CONSECUTIVE_SPACES rules-=WHITESPACE_RULE -->
 
         This is an **test** with a mistake.
         <!-- LTeX: markdown.nodes.StrongEmphasis=ignore -->
@@ -373,10 +373,10 @@ class DocumentCheckerTest {
     val matches: List<LanguageToolRuleMatch> = checkingResult.first
     assertEquals(matches.size, 4)
 
-    assertMatchIs(matches[0], "EN_A_VS_AN", "This is an test with a mistake.", 84, 86)
-    assertMatchIs(matches[1], "EN_A_VS_AN", "This is an test with a mistake.", 277, 279)
-    assertMatchIs(matches[2], "EN_A_VS_AN", "This is an Dummy0 with a mistake.", 364, 366)
-    assertMatchIs(matches[3], "EN_A_VS_AN", "This is an test with a mistake.", 447, 449)
+    assertMatchIs(matches[0], "EN_A_VS_AN", "This is an test with a mistake.", 107, 109)
+    assertMatchIs(matches[1], "EN_A_VS_AN", "This is an test with a mistake.", 300, 302)
+    assertMatchIs(matches[2], "EN_A_VS_AN", "This is an Dummy0 with a mistake.", 387, 389)
+    assertMatchIs(matches[3], "EN_A_VS_AN", "This is an test with a mistake.", 470, 472)
   }
 
   @Test

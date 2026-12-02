@@ -19,6 +19,12 @@ abstract class LanguageToolInterface {
   // detection happens server-side and the session-wide settings.languageShortCode
   // stays at the literal "auto".
   //
+  // SettingsManager also disables the rules of the settings' language in LanguageTool
+  // itself (disableRules), so that they do not run: a match of a disabled rule could
+  // otherwise take the place of an overlapping match of an enabled rule in LanguageTool's
+  // own filtering, and then be discarded here, leaving no match at all
+  // (ltex-plus/ltex-ls-plus#229). This filter remains for the case where the language is
+  // only known after the check: ltex.language="auto" on the HTTP path.
   var allDisabledRules: Map<String, Set<String>> = emptyMap()
 
   // The user dictionary, per language. Multi-word entries are joined into one
@@ -111,6 +117,8 @@ abstract class LanguageToolInterface {
   abstract fun activateLanguageModelRules(languageModelRulesDirectory: String)
 
   abstract fun enableRules(ruleIds: Set<String>)
+
+  abstract fun disableRules(ruleIds: Set<String>)
 
   abstract fun enableEasterEgg()
 }
