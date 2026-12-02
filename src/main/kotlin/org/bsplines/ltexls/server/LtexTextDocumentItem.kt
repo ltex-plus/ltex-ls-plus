@@ -433,6 +433,7 @@ class LtexTextDocumentItem(
           jsonConfiguration,
           jsonWorkspaceSpecificConfiguration,
           this.languageServer.serverManagesExternalFiles,
+          this.languageServer.getWorkspaceFolderPath(uri),
         )
 
       this.raiseExceptionIfCanceled()

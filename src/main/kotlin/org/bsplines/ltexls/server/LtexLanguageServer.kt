@@ -25,6 +25,7 @@ import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.ServerInfo
 import org.eclipse.lsp4j.TextDocumentSyncKind
 import org.eclipse.lsp4j.WindowClientCapabilities
+import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.WorkspaceFoldersOptions
 import org.eclipse.lsp4j.WorkspaceServerCapabilities
 import org.eclipse.lsp4j.jsonrpc.messages.Either
@@ -33,6 +34,11 @@ import org.eclipse.lsp4j.services.LanguageClientAware
 import org.eclipse.lsp4j.services.LanguageServer
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.eclipse.lsp4j.services.WorkspaceService
+import java.net.URI
+import java.net.URISyntaxException
+import java.nio.file.FileSystemNotFoundException
+import java.nio.file.Path
+import java.nio.file.Paths
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
@@ -42,6 +48,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
+@Suppress("TooManyFunctions")
 class LtexLanguageServer :
   LanguageServer,
   LanguageClientAware {
@@ -76,6 +83,16 @@ class LtexLanguageServer :
   // exactly as before; only a client sending managedByEditor=false flips this on.
   // Read at initialize because it gates executeCommandProvider (see below).
   var serverManagesExternalFiles: Boolean = false
+    private set
+
+  // Directories of the workspace folders the client sent at initialize
+  // (workspaceFolders, else rootUri), kept current through
+  // workspace/didChangeWorkspaceFolders. Folders whose URI names no local
+  // directory are left out. A relative ":" external setting file is resolved
+  // against the one that contains the document, see getWorkspaceFolderPath.
+  // Replaced as a whole, never modified, as the checking thread reads it.
+  @Volatile
+  var workspaceFolderPaths: List<Path> = emptyList()
     private set
 
   init {
@@ -129,6 +146,8 @@ class LtexLanguageServer :
     }
 
     if (localeLanguage != null) I18n.setLocale(Locale.forLanguageTag(localeLanguage))
+
+    this.workspaceFolderPaths = readWorkspaceFolderUris(params).mapNotNull { convertUriToPath(it) }
 
     val serverCapabilities = ServerCapabilities()
 
@@ -210,6 +229,31 @@ class LtexLanguageServer :
       !externalFilesObject.get("managedByEditor").asBoolean
   }
 
+  // rootUri is deprecated in favor of workspaceFolders, but a client that
+  // predates workspace folders sends only rootUri.
+  private fun readWorkspaceFolderUris(params: InitializeParams): List<String> =
+    params.workspaceFolders?.takeIf { it.isNotEmpty() }?.map { it.uri }
+      ?: listOfNotNull(params.rootUri)
+
+  fun changeWorkspaceFolders(
+    added: List<WorkspaceFolder>,
+    removed: List<WorkspaceFolder>,
+  ) {
+    val removedPaths: Set<Path> = removed.mapNotNullTo(HashSet()) { convertUriToPath(it.uri) }
+    this.workspaceFolderPaths =
+      this.workspaceFolderPaths.filterNot { it in removedPaths } +
+      added.mapNotNull { convertUriToPath(it.uri) }
+  }
+
+  // The workspace folder that contains the document, the innermost one if
+  // folders are nested, or null if none does or the URI names no local file.
+  fun getWorkspaceFolderPath(documentUri: String): Path? {
+    val documentPath: Path = convertUriToPath(documentUri) ?: return null
+    return this.workspaceFolderPaths
+      .filter { documentPath.startsWith(it) }
+      .maxByOrNull { it.nameCount }
+  }
+
   override fun shutdown(): CompletableFuture<Any> {
     Logging.LOGGER.info(I18n.format("shuttingDownLtexLs"))
     this.fragmentCacheSweeper.shutdownNow()
@@ -236,5 +280,19 @@ class LtexLanguageServer :
   companion object {
     private const val FRAGMENT_CACHE_SWEEP_INTERVAL_SECONDS = 60L
     private const val MILLIS_PER_MINUTE = 60_000L
+
+    // The local path a file: URI names, or null for any other URI, such as an
+    // untitled: document, or one that cannot be parsed.
+    @Suppress("SwallowedException")
+    private fun convertUriToPath(uri: String): Path? =
+      try {
+        Paths.get(URI(uri)).normalize()
+      } catch (e: URISyntaxException) {
+        null
+      } catch (e: IllegalArgumentException) {
+        null
+      } catch (e: FileSystemNotFoundException) {
+        null
+      }
   }
 }
