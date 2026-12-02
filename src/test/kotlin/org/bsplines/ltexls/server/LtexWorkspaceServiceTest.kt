@@ -11,16 +11,25 @@ package org.bsplines.ltexls.server
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import org.bsplines.ltexls.client.MockLtexLanguageClient
 import org.bsplines.ltexls.settings.Settings
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.ExecuteCommandParams
+import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LtexWorkspaceServiceTest {
@@ -226,6 +235,111 @@ class LtexWorkspaceServiceTest {
     }
   }
 
+  // A relative external file is the one in the workspace folder that contains the
+  // document, for reading it and for the quick fix that writes to it. The
+  // settings the quick fix finds are those of the last check, here of a document
+  // in the other folder, so the command must resolve the file from its own URI.
+  @Test
+  fun testRelativeExternalFileFollowsTheDocumentsWorkspaceFolder() {
+    val root: Path = Files.createTempDirectory("ltex-workspace-")
+
+    try {
+      val folderA: Path = Files.createDirectory(root.resolve("a"))
+      val folderB: Path = Files.createDirectory(root.resolve("b"))
+      Files.writeString(folderA.resolve("dictionary.txt"), "qwertyunknown\n")
+
+      val server: LtexLanguageServer = initializeServer(listOf(folderA, folderB))
+      server.connect(MockLtexLanguageClient(buildSettings("dictionary", ":dictionary.txt")))
+      val documentA: LtexTextDocumentItem = createDocument(server, folderA)
+      val documentB: LtexTextDocumentItem = createDocument(server, folderB)
+
+      // Control: folder B has no dictionary file, so the word is flagged there.
+      assertTrue(documentB.checkWithoutCache().first.isNotEmpty())
+      assertTrue(documentA.checkWithoutCache().first.isEmpty())
+
+      val arguments: JsonObject = buildCommandArguments("words", "qwertyunknown")
+      arguments.addProperty("uri", documentB.uri)
+      val response: Any = server.ltexWorkspaceService.executeAddToDictionaryCommand(arguments).get()
+      assertTrue((response as JsonElement).asJsonObject["success"].asBoolean)
+
+      assertEquals("qwertyunknown", Files.readString(folderB.resolve("dictionary.txt")).trim())
+      assertEquals("qwertyunknown\n", Files.readString(folderA.resolve("dictionary.txt")))
+      assertTrue(documentB.checkWithoutCache().first.isEmpty())
+    } finally {
+      root.toFile().deleteRecursively()
+    }
+  }
+
+  @Test
+  fun testWorkspaceFolderOfDocument() {
+    val root: Path = Files.createTempDirectory("ltex-workspace-")
+
+    try {
+      val folderA: Path = root.resolve("a")
+      val nestedFolder: Path = folderA.resolve("nested")
+      val folderB: Path = root.resolve("b")
+      val server: LtexLanguageServer = initializeServer(listOf(folderA, nestedFolder, folderB))
+
+      assertEquals(folderA, server.getWorkspaceFolderPath(fileUri(folderA.resolve("doc.md"))))
+      assertEquals(
+        nestedFolder,
+        server.getWorkspaceFolderPath(fileUri(nestedFolder.resolve("doc.md"))),
+      )
+      assertEquals(
+        folderB,
+        server.getWorkspaceFolderPath(fileUri(folderB.resolve("sub").resolve("doc.md"))),
+      )
+
+      // Folders are compared by path components, not as strings.
+      assertNull(server.getWorkspaceFolderPath(fileUri(root.resolve("a-sibling").resolve("x.md"))))
+      assertNull(server.getWorkspaceFolderPath(fileUri(root.resolve("doc.md"))))
+      assertNull(server.getWorkspaceFolderPath("untitled:Untitled-1"))
+
+      // VS Code writes a Windows drive letter in lower case with the colon
+      // percent-encoded, as in file:///d%3A/folder/doc.md.
+      if (File.separatorChar == '\\') {
+        val vscodeUri: String =
+          fileUri(folderA.resolve("doc.md")).replace(Regex("^file:///([A-Za-z]):/")) {
+            "file:///${it.groupValues[1].lowercase()}%3A/"
+          }
+        assertEquals(folderA, server.getWorkspaceFolderPath(vscodeUri))
+      }
+    } finally {
+      Files.delete(root)
+    }
+  }
+
+  @Test
+  fun testWorkspaceFoldersFromRootUriAndChangeNotifications() {
+    val root: Path = Files.createTempDirectory("ltex-workspace-")
+
+    try {
+      val folderA: Path = root.resolve("a")
+      val folderB: Path = root.resolve("b")
+
+      // A client without workspace folders sends only rootUri.
+      val server: LtexLanguageServer = initializeServer(null, fileUri(folderA))
+      assertEquals(listOf(folderA), server.workspaceFolderPaths)
+
+      server.ltexWorkspaceService.didChangeWorkspaceFolders(
+        DidChangeWorkspaceFoldersParams(
+          WorkspaceFoldersChangeEvent(
+            listOf(WorkspaceFolder(fileUri(folderB), "b")),
+            listOf(WorkspaceFolder(fileUri(folderA), "a")),
+          ),
+        ),
+      )
+      assertEquals(listOf(folderB), server.workspaceFolderPaths)
+      assertNull(server.getWorkspaceFolderPath(fileUri(folderA.resolve("doc.md"))))
+      assertEquals(folderB, server.getWorkspaceFolderPath(fileUri(folderB.resolve("doc.md"))))
+
+      // Without any workspace folder, nothing is resolved against one.
+      assertEquals(emptyList(), initializeServer(emptyList()).workspaceFolderPaths)
+    } finally {
+      Files.delete(root)
+    }
+  }
+
   @Test
   fun testAddToDictionaryCommandFailsWithoutExternalFile() {
     val server = LtexLanguageServer()
@@ -249,6 +363,37 @@ class LtexWorkspaceServiceTest {
         "_ltex.disableRules",
         "_ltex.hideFalsePositives",
       )
+
+    // A server initialized with the given workspace folders or rootUri, managing
+    // external files itself (ltex.externalFiles.managedByEditor: false).
+    private fun initializeServer(
+      workspaceFolders: List<Path>?,
+      rootUri: String? = null,
+    ): LtexLanguageServer {
+      val server = LtexLanguageServer()
+      val params = InitializeParams()
+      params.workspaceFolders =
+        workspaceFolders?.map { WorkspaceFolder(fileUri(it), it.fileName.toString()) }
+      params.rootUri = rootUri
+      params.initializationOptions =
+        JsonParser.parseString("""{"ltex": {"externalFiles": {"managedByEditor": false}}}""")
+      server.initialize(params).get()
+      return server
+    }
+
+    private fun createDocument(
+      server: LtexLanguageServer,
+      folder: Path,
+    ): LtexTextDocumentItem =
+      LtexTextDocumentItem(
+        server,
+        fileUri(folder.resolve("document.md")),
+        "markdown",
+        1,
+        "This is a qwertyunknown in the text.\n",
+      )
+
+    private fun fileUri(path: Path): String = path.toUri().toString()
 
     private fun assertInvalidArguments(
       service: LtexWorkspaceService,
