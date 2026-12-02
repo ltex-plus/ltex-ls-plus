@@ -12,6 +12,9 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import org.eclipse.lsp4j.DiagnosticSeverity
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.logging.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,6 +57,77 @@ class SettingsTest {
       assertNull(notExpanded.firstExternalSettingFile("dictionary", "en-US"))
     } finally {
       dictionaryFile.delete()
+    }
+  }
+
+  @Test
+  fun testRelativeExternalFileIsResolvedAgainstWorkspaceFolder() {
+    val workspaceFolder: Path = Files.createTempDirectory("ltex-workspace-")
+
+    try {
+      val filePath = ".vscode/ltex.dictionary.en-US.txt"
+      Files.createDirectory(workspaceFolder.resolve(".vscode"))
+      Files.writeString(workspaceFolder.resolve(filePath), "qwertyworkspaceword\n")
+
+      val entries = JsonArray()
+      entries.add(":$filePath")
+      val dictionary = JsonObject()
+      dictionary.add("en-US", entries)
+      val jsonSettings = JsonObject()
+      jsonSettings.add("dictionary", dictionary)
+
+      // The file is read from the document's workspace folder, and recorded as
+      // listed, so that the quick fix resolves it the same way to write it.
+      val resolved = Settings.fromJson(jsonSettings, null, true, workspaceFolder)
+      assertEquals(setOf("qwertyworkspaceword"), resolved.dictionary)
+      assertEquals(filePath, resolved.firstExternalSettingFile("dictionary", "en-US"))
+
+      // Without a workspace folder, the path stays relative to the server's
+      // working directory, as before, and the project's file is not read.
+      val unresolved = Settings.fromJson(jsonSettings, null, true)
+      assertFalse(unresolved.dictionary.contains("qwertyworkspaceword"))
+      assertEquals(filePath, unresolved.firstExternalSettingFile("dictionary", "en-US"))
+    } finally {
+      workspaceFolder.toFile().deleteRecursively()
+    }
+  }
+
+  @Test
+  fun testResolveExternalFilePath() {
+    val workspaceFolder: Path = Files.createTempDirectory("ltex-workspace-")
+    val absoluteFile: File = File.createTempFile("ltex-dict-", ".txt")
+
+    try {
+      // A relative path, with "/" as separator on every platform.
+      assertEquals(
+        workspaceFolder.resolve("sub").resolve("dictionary.txt"),
+        Settings.resolveExternalFilePath("sub/dictionary.txt", workspaceFolder),
+      )
+      assertEquals(
+        Paths.get("sub", "dictionary.txt"),
+        Settings.resolveExternalFilePath("sub/dictionary.txt", null),
+      )
+
+      // An absolute path (with a drive letter on Windows) is kept as it is.
+      assertEquals(
+        absoluteFile.toPath(),
+        Settings.resolveExternalFilePath(absoluteFile.absolutePath, workspaceFolder),
+      )
+
+      // So is a path with a root, which on Windows has no drive letter and names
+      // a file on the drive of the working directory, as before.
+      assertEquals(
+        Paths.get("/dictionary.txt"),
+        Settings.resolveExternalFilePath("/dictionary.txt", workspaceFolder),
+      )
+
+      // "~" is the home directory, with or without a workspace folder.
+      val homeFile: Path = Paths.get(System.getProperty("user.home"), "dictionary.txt")
+      assertEquals(homeFile, Settings.resolveExternalFilePath("~/dictionary.txt", workspaceFolder))
+      assertEquals(homeFile, Settings.resolveExternalFilePath("~/dictionary.txt", null))
+    } finally {
+      absoluteFile.delete()
+      Files.delete(workspaceFolder)
     }
   }
 

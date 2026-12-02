@@ -18,6 +18,7 @@ import org.bsplines.ltexls.tools.Logging
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.languagetool.Languages
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.logging.Level
 
@@ -50,9 +51,10 @@ data class Settings(
   private val _paragraphCacheEnabled: Boolean? = null,
   private val _paragraphCacheTtlMinutes: Long? = null,
   private val _maxRequestSize: Int? = null,
-  // Resolved external setting files: settingName -> language -> first external
-  // file path. Populated only when the server owns external files (client opted
-  // out); used by the server-side quick-fix commands to know where to write.
+  // External setting files: settingName -> language -> first external file, as
+  // listed after the ":". Populated only when the server owns external files
+  // (client opted out); used by the server-side quick-fix commands to know where
+  // to write, through resolveExternalFilePath, as the file was read.
   private val _externalSettingFiles: Map<String, Map<String, String>>? = null,
 ) {
   val enabled: Set<String>
@@ -74,8 +76,9 @@ data class Settings(
   val allHiddenFalsePositives: Map<String, Set<HiddenFalsePositive>>
     get() = (this._allHiddenFalsePositives ?: emptyMap())
 
-  // Path of the first external setting file for the given setting/language, or
-  // null if none is configured (or the server is not managing external files).
+  // The first external setting file listed for the given setting/language, as
+  // written after the ":", or null if none is configured (or the server is not
+  // managing external files). Pass it to resolveExternalFilePath for the file.
   fun firstExternalSettingFile(
     settingName: String,
     language: String,
@@ -293,11 +296,15 @@ data class Settings(
     // an "x" contributed by the other.
     private const val REMOVE_PREFIX = "-"
 
+    // workspaceFolderPath is the workspace folder that contains the document, if
+    // any; a relative ":" external file is resolved against it (see
+    // resolveExternalFilePath).
     @Suppress("LongMethod")
     fun fromJson(
       jsonSettings: JsonElement,
       jsonWorkspaceSpecificSettings: JsonElement? = null,
       expandExternalFiles: Boolean = false,
+      workspaceFolderPath: Path? = null,
     ): Settings {
       val jsonWorkspaceSpecificSettings2 = jsonWorkspaceSpecificSettings ?: jsonSettings
 
@@ -320,6 +327,7 @@ data class Settings(
             getSettingFromJsonAsJsonObject(jsonWorkspaceSpecificSettings2, "dictionary"),
           ),
           expandExternalFiles,
+          workspaceFolderPath,
           dictionaryFiles,
         )
       val allDisabledRules: Map<String, Set<String>>? =
@@ -328,6 +336,7 @@ data class Settings(
             getSettingFromJsonAsJsonObject(jsonWorkspaceSpecificSettings2, "disabledRules"),
           ),
           expandExternalFiles,
+          workspaceFolderPath,
           disabledRulesFiles,
         )
       val allEnabledRules: Map<String, Set<String>>? =
@@ -336,12 +345,14 @@ data class Settings(
             getSettingFromJsonAsJsonObject(jsonWorkspaceSpecificSettings2, "enabledRules"),
           ),
           expandExternalFiles,
+          workspaceFolderPath,
           enabledRulesFiles,
         )
       val allHiddenFalsePositives: Map<String, Set<HiddenFalsePositive>>? =
         getAllHiddenFalsePositivesFromJson(
           jsonWorkspaceSpecificSettings2,
           expandExternalFiles,
+          workspaceFolderPath,
           hiddenFalsePositivesFiles,
         )
 
@@ -625,12 +636,13 @@ data class Settings(
     private fun expandStringSetting(
       raw: Map<String, List<String>>?,
       expand: Boolean,
+      workspaceFolderPath: Path?,
       fileAccumulator: MutableMap<String, String>,
     ): Map<String, Set<String>>? {
       if (raw == null) return null
 
       return raw.mapValues { (language: String, entries: List<String>) ->
-        foldStringEntries(entries, language, expand, fileAccumulator)
+        foldStringEntries(entries, language, expand, workspaceFolderPath, fileAccumulator)
       }
     }
 
@@ -643,13 +655,14 @@ data class Settings(
       entries: List<String>,
       language: String,
       expand: Boolean,
+      workspaceFolderPath: Path?,
       fileAccumulator: MutableMap<String, String>,
     ): Set<String> {
       val resolved = LinkedHashSet<String>()
 
       for (entry: String in entries) {
         if (expand && entry.startsWith(EXTERNAL_FILE_PREFIX)) {
-          recordAndReadExternalFile(entry, language, fileAccumulator) {
+          recordAndReadExternalFile(entry, language, workspaceFolderPath, fileAccumulator) {
             applyStringEntry(it, resolved)
           }
         } else {
@@ -675,24 +688,46 @@ data class Settings(
 
     // Records the first external file per language into `fileAccumulator` (even if
     // the file does not exist yet — the quick fix creates it on write), then feeds
-    // each trimmed, non-empty line of an existing file to `consume`. A leading "~"
-    // is expanded; the demo assumes "~"/absolute paths (no workspace-root resolution).
+    // each trimmed, non-empty line of an existing file to `consume`. The file is
+    // found by resolveExternalFilePath, as the quick fix finds the one it writes.
     private fun recordAndReadExternalFile(
       entry: String,
       language: String,
+      workspaceFolderPath: Path?,
       fileAccumulator: MutableMap<String, String>,
       consume: (String) -> Unit,
     ) {
-      val normalizedPath: String =
-        FileIo.normalizePath(entry.substring(EXTERNAL_FILE_PREFIX.length))
-      if (!fileAccumulator.containsKey(language)) fileAccumulator[language] = normalizedPath
+      val filePath: String = entry.substring(EXTERNAL_FILE_PREFIX.length)
+      if (!fileAccumulator.containsKey(language)) fileAccumulator[language] = filePath
 
-      val path = Paths.get(normalizedPath)
+      val path: Path = resolveExternalFilePath(filePath, workspaceFolderPath)
       if (!Files.exists(path)) return
 
       FileIo.readFile(path)?.lines()?.forEach { line: String ->
         val trimmed: String = line.trim()
         if (trimmed.isNotEmpty()) consume(trimmed)
+      }
+    }
+
+    /**
+     * Resolves an external setting file, as listed after the ":", to the file to
+     * read or write. A leading "~" is expanded to the home directory. A relative
+     * path is resolved against `workspaceFolderPath`, the workspace folder that
+     * contains the document, so that one entry in the user settings reaches a
+     * file that each project keeps; without such a folder, it stays relative to
+     * the server's working directory. A path with a root is kept as it is: an
+     * absolute path, and on Windows a path such as "\dir\file" or "/dir/file",
+     * which names a file on the drive of the working directory.
+     */
+    fun resolveExternalFilePath(
+      filePath: String,
+      workspaceFolderPath: Path?,
+    ): Path {
+      val path: Path = Paths.get(FileIo.normalizePath(filePath))
+      return if ((workspaceFolderPath == null) || (path.root != null)) {
+        path
+      } else {
+        workspaceFolderPath.resolve(path)
       }
     }
 
@@ -732,6 +767,7 @@ data class Settings(
     private fun getAllHiddenFalsePositivesFromJson(
       jsonWorkspaceSpecificSettings: JsonElement,
       expand: Boolean,
+      workspaceFolderPath: Path?,
       fileAccumulator: MutableMap<String, String>,
     ): Map<String, Set<HiddenFalsePositive>>? {
       val objectMap: Map<String, Set<JsonObject>>? =
@@ -763,7 +799,7 @@ data class Settings(
         val set: HashSet<HiddenFalsePositive> =
           hiddenFalsePositivesMap.getOrPut(language) { HashSet() }
         val jsonStrings: Set<String> =
-          foldStringEntries(entries, language, expand, fileAccumulator)
+          foldStringEntries(entries, language, expand, workspaceFolderPath, fileAccumulator)
         jsonStrings.forEach { parseHiddenFalsePositiveOrWarn(it)?.let { hfp -> set.add(hfp) } }
       }
 
