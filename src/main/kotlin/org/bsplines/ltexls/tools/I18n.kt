@@ -86,7 +86,7 @@ object I18n {
 
   fun format(
     key: String,
-    e: Exception,
+    e: Throwable,
     vararg messageArguments: Any?,
   ): String {
     val builder = StringBuilder()
@@ -96,7 +96,7 @@ object I18n {
     return builder.toString()
   }
 
-  fun format(e: Exception): String {
+  fun format(e: Throwable): String {
     val writer = StringWriter()
     writer.write(format("followingExceptionOccurred"))
     writer.write("\n")

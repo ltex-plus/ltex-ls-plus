@@ -64,9 +64,15 @@ class LtexMarkdownInlineMathParser(
   }
 
   companion object {
+    // The math is matched with [\s\S]*?, a single character class, which
+    // java.util.regex repeats without recursion. It was (?:.|\n)*?, a group of
+    // alternatives, which takes one level of recursion per character, so a "$"
+    // that nothing closes in a paragraph of a few kilobytes overflowed the
+    // stack. Unlike ".", [\s\S] also matches "\r", so math spans a CRLF line
+    // break as it spans an LF one.
     private val MATH_PATTERN =
       Pattern.compile(
-        "\\$([^ ]|[^ ](?:.|\n)*?[^ ])(?<!\\\\)(?:\\\${2,}|\\$(?![0-9]))",
+        "\\$([^ ]|[^ ][\\s\\S]*?[^ ])(?<!\\\\)(?:\\\${2,}|\\$(?![0-9]))",
       )
   }
 }
