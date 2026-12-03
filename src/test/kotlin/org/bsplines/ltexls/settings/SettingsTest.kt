@@ -196,6 +196,11 @@ class SettingsTest {
     assertEquals(mapOf(Pair("markdownNode", "ignore")), settings.markdownNodes)
     settings2 = compareSettings(settings, settings2, false)
 
+    assertNull(settings.markdownMath)
+    settings = settings.copy(_markdownMath = false)
+    assertEquals(false, settings.markdownMath)
+    settings2 = compareSettings(settings, settings2, false)
+
     settings = settings.copy(_enablePickyRules = true)
     assertEquals(true, settings.enablePickyRules)
     settings2 = compareSettings(settings, settings2, false)
@@ -497,6 +502,7 @@ class SettingsTest {
 
     val markdown = JsonObject()
     markdown.add("nodes", markdownNodes)
+    markdown.addProperty("math", false)
 
     val additionalRules = JsonObject()
     additionalRules.addProperty("enablePickyRules", true)
@@ -538,7 +544,11 @@ class SettingsTest {
     assertEquals(mapOf(Pair("\\latexCommand{}", "ignore")), settings.latexCommands)
     assertEquals(mapOf(Pair("latexEnvironment", "ignore")), settings.latexEnvironments)
     assertEquals(mapOf(Pair("markdownNode", "ignore")), settings.markdownNodes)
+    assertEquals(false, settings.markdownMath)
     assertEquals(true, settings.enablePickyRules)
+
+    // ltex.markdown.math is unset unless given.
+    assertNull(Settings.fromJson(JsonObject()).markdownMath)
 
     // See https://github.com/ltex-plus/vscode-ltex-plus/issues/165
     val vscodeLTeXJSON = JsonArray()

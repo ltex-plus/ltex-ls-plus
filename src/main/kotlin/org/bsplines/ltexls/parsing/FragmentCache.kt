@@ -181,6 +181,7 @@ class FragmentCache(
         .append(sortedMapString(settings.latexEnvironments))
         .append('\n')
       builder.append("markdownNodes=").append(sortedMapString(settings.markdownNodes)).append('\n')
+      builder.append("markdownMath=").append(settings.markdownMath).append('\n')
       builder
         .append("languageModelRulesDirectory=")
         .append(settings.languageModelRulesDirectory)

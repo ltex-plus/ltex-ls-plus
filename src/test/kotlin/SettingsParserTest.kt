@@ -109,6 +109,23 @@ class SettingsParserTest {
   }
 
   @Test
+  fun testMarkdownMath() {
+    val expectedValues: Map<String, Boolean?> =
+      mapOf(
+        "markdown.math=true" to true,
+        "ltex.markdown.math=false" to false,
+        "markdown.math=#" to null,
+      )
+
+    for ((settingsLine: String, expected: Boolean?) in expectedValues) {
+      val (warnings: List<String>, settings: Settings) = parse(settingsLine)
+
+      assertTrue(warnings.isEmpty(), warnings.toString())
+      assertEquals(expected, settings.markdownMath, settingsLine)
+    }
+  }
+
+  @Test
   fun testDictionaryWithOperatorStillWorksSilently() {
     val (warnings: List<String>, settings: Settings) = parse("dictionary+=Kryptographie")
 

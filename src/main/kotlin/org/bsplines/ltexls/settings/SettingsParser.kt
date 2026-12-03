@@ -43,6 +43,8 @@ object SettingsParser {
     Regex("^(?:ltex\\.)?latex\\.environments\\.(?<env>.+?)$", RegexOption.IGNORE_CASE)
   private val MARKDOWN_NODES_REGEX =
     Regex("^(?:ltex\\.)?markdown\\.nodes\\.(?<node>.+?)$", RegexOption.IGNORE_CASE)
+  private val MARKDOWN_MATH_REGEX =
+    Regex("^(?:ltex\\.)?markdown\\.math$", RegexOption.IGNORE_CASE)
   private val PICKY_RULES_REGEX =
     Regex("^(?:ltex\\.)?(additionalRules\\.)?enablePickyRules$", RegexOption.IGNORE_CASE)
   private val MOTHER_TONGUE_SHORTCODE_REGEX =
@@ -133,6 +135,11 @@ object SettingsParser {
         MARKDOWN_NODES_REGEX.matchEntire(key)?.let {
           override.updateMarkdownNode(it.groups["node"]!!.value, nullableString(value))
         } != null -> {
+        }
+
+        MARKDOWN_MATH_REGEX
+          .matchEntire(key)
+          ?.let { override.updateMarkdownMath(nullableBool(value, key)) } != null -> {
         }
 
         PICKY_RULES_REGEX

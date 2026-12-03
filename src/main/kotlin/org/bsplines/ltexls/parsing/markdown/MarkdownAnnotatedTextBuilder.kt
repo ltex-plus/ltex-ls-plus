@@ -57,7 +57,11 @@ class MarkdownAnnotatedTextBuilder(
   // together.
   private val enableElispDocstringDirectives: Boolean = false,
 ) : CodeAnnotatedTextBuilder(codeLanguageId) {
-  private val parser: Parser = Parser.builder(PARSER_OPTIONS).build()
+  // Whether `$...$` and `$$...$$` are parsed as TeX math: ltex.markdown.math if
+  // it is set (see setSettings), else a default that depends on the language.
+  // The parser is built on first use, with the math parsers turned on or off.
+  private var mathEnabled: Boolean = isMathEnabledByDefault(codeLanguageId)
+  private var parser: Parser? = null
   private var code = ""
   private var pos = 0
   private var firstCellInTableRow = false
@@ -150,8 +154,20 @@ class MarkdownAnnotatedTextBuilder(
   private fun generateDummy(): String =
     DummyGenerator.getInstance().generate(this.language, this.dummyCounter++)
 
+  private fun getParser(): Parser {
+    var parser: Parser? = this.parser
+
+    if (parser == null) {
+      val options = (if (this.mathEnabled) PARSER_OPTIONS else PARSER_OPTIONS_WITHOUT_MATH)
+      parser = Parser.builder(options).build()
+      this.parser = parser
+    }
+
+    return parser
+  }
+
   override fun addCode(code: String): MarkdownAnnotatedTextBuilder {
-    val document: Document = this.parser.parse(code)
+    val document: Document = getParser().parse(code)
 
     if (Logging.LOGGER.isLoggable(Level.FINEST)) {
       Logging.LOGGER.finest(
@@ -187,7 +203,7 @@ class MarkdownAnnotatedTextBuilder(
     this.shadowMarkups = markups.toList()
     this.shadowOffset = 0
 
-    visitChildren(this.parser.parse(clearCode))
+    visitChildren(getParser().parse(clearCode))
 
     if (this.pos < this.code.length) addMarkup(this.code.length)
 
@@ -327,6 +343,13 @@ class MarkdownAnnotatedTextBuilder(
   override fun setSettings(settings: Settings) {
     super.setSettings(settings)
 
+    val mathEnabled: Boolean = settings.markdownMath ?: isMathEnabledByDefault(this.codeLanguageId)
+
+    if (mathEnabled != this.mathEnabled) {
+      this.mathEnabled = mathEnabled
+      this.parser = null
+    }
+
     for ((nodeName: String, actionString: String) in settings.markdownNodes) {
       var dummyGenerator: DummyGenerator = DummyGenerator.getInstance()
 
@@ -394,5 +417,15 @@ class MarkdownAnnotatedTextBuilder(
             YamlFrontMatterExtension.create(),
           ),
         )
+
+    // PARSER_OPTIONS with the parsers of LtexMarkdownExtension for `$...$` and
+    // `$$...$$` turned off, for when math is not parsed (see mathEnabled).
+    private val PARSER_OPTIONS_WITHOUT_MATH: DataHolder =
+      MutableDataSet(PARSER_OPTIONS)
+        .set(LtexMarkdownExtension.INLINE_MATH_PARSER, false)
+        .set(LtexMarkdownExtension.DISPLAY_MATH_PARSER, false)
+
+    private fun isMathEnabledByDefault(codeLanguageId: String): Boolean =
+      (codeLanguageId !in MarkdownAnnotatedTextBuilderDefaults.CODE_LANGUAGE_IDS_WITHOUT_MATH)
   }
 }
