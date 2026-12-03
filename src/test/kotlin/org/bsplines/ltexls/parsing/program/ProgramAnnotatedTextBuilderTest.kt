@@ -42,6 +42,20 @@ class ProgramAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("") {
   }
 
   @Test
+  fun testMathSettingReachesComments() {
+    // Comments are parsed as Markdown, with math parsed as in a Markdown document
+    // unless ltex.markdown.math says otherwise.
+    val code = "// The formula is ${'$'}x$ here.\n"
+
+    val defaultText: String = buildAnnotatedText(code, Settings(), "java").plainText
+    assertTrue(defaultText.contains("The formula is Dummy0 here."), defaultText)
+
+    val noMathText: String =
+      buildAnnotatedText(code, Settings(_markdownMath = false), "java").plainText
+    assertTrue(noMathText.contains("The formula is ${'$'}x$ here."), noMathText)
+  }
+
+  @Test
   fun testJava() {
     assertPlainText(
       """

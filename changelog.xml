@@ -14,6 +14,9 @@
   </properties>
   <body>
     <release version="19.0.1" date="upcoming">
+      <action type="add" issue="ltex-plus/ltex-ls-plus#236" due-to="Parker Wahle (@regulad)">
+        Add `ltex.markdown.math`, which turns the parsing of TeX math (`$...$` inline and `$$...$$` as a block) on or off in Markdown, MDX, Quarto and R Markdown. When it is not set, math is no longer parsed in MDX: MDX has math only with a plugin such as remark-math, and a `$` in it is mostly a dollar sign, so a price such as `$9.99/mo` opened math that ran to the next `$` not followed by a digit, and the prose in between was not checked. Markdown, Quarto and R Markdown still parse math when the setting is not set. The setting also reaches the comments of programming languages that are checked as Markdown, and a magic comment can change it for the rest of a document (`markdown.math=true`).
+      </action>
       <action type="fix" issue="ltex-plus/ltex-ls-plus#226" due-to="Andrea Alberti (@alberti42)">
         Fix `ltex.dictionary` entries not being accepted after inline code at the start of a paragraph. In Markdown, Org and reStructuredText, when such a paragraph was checked in the same request as the paragraph before it (for example when a file is opened), the word quoted in a spelling diagnostic was taken from the wrong part of the text — `'runs frobn': Possible spelling mistake found.` instead of `'frobnitz': …` — although the underline was in the right place. The dictionary check compares its entries against that quoted word, so the entry never matched and the word stayed flagged. This happened with every backend.
       </action>

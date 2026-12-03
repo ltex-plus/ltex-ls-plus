@@ -223,6 +223,67 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
   }
 
   @Test
+  fun testMathIsNotParsedInMdxByDefault() {
+    // In MDX, `$` is mostly a dollar sign: the prose between two of them is
+    // checked, and so is a `$$` block, unless ltex.markdown.math is true.
+    assertPlainText(
+      "The price is $9.99 and the formula is ${'$'}x$ here.\n",
+      "The price is $9.99 and the formula is ${'$'}x$ here.\n",
+      "mdx",
+    )
+    assertPlainText(
+      "This is a test.\n\n${'$'}${'$'}\na^2 + b^2 = c^2\n${'$'}${'$'}\n\nThis is another test.\n",
+      "This is a test.\n\n${'$'}${'$'} a^2 + b^2 = c^2 ${'$'}${'$'}\n\nThis is another test.\n",
+      "mdx",
+    )
+  }
+
+  @Test
+  fun testMathIsParsedInOtherMarkdownLanguagesByDefault() {
+    for (codeLanguageId: String in listOf("markdown", "quarto", "rmd")) {
+      assertPlainText(
+        "The formula is ${'$'}x$ here.\n",
+        "The formula is Dummy0 here.\n",
+        codeLanguageId,
+      )
+      assertPlainText(
+        "This is a test.\n\n${'$'}${'$'}\na^2 + b^2 = c^2\n${'$'}${'$'}\n\nThis is another test.\n",
+        "This is a test.\n\n\n\n\n\nThis is another test.\n",
+        codeLanguageId,
+      )
+    }
+  }
+
+  @Test
+  fun testMathSetting() {
+    // ltex.markdown.math, when set, turns math on or off in every language.
+    assertPlainText(
+      "The formula is ${'$'}x$ here.\n",
+      "The formula is Dummy0 here.\n",
+      "mdx",
+      Settings(_markdownMath = true),
+    )
+    assertPlainText(
+      "This is a test.\n\n${'$'}${'$'}\na^2 + b^2 = c^2\n${'$'}${'$'}\n\nThis is another test.\n",
+      "This is a test.\n\n\n\n\n\nThis is another test.\n",
+      "mdx",
+      Settings(_markdownMath = true),
+    )
+    assertPlainText(
+      "The formula is ${'$'}x$ here.\n",
+      "The formula is ${'$'}x$ here.\n",
+      "markdown",
+      Settings(_markdownMath = false),
+    )
+    assertPlainText(
+      "This is a test.\n\n${'$'}${'$'}\na^2 + b^2 = c^2\n${'$'}${'$'}\n\nThis is another test.\n",
+      "This is a test.\n\n${'$'}${'$'} a^2 + b^2 = c^2 ${'$'}${'$'}\n\nThis is another test.\n",
+      "markdown",
+      Settings(_markdownMath = false),
+    )
+  }
+
+  @Test
   fun testDictionaryMasking() {
     // Dictionary entries are masked over the assembled plain text, so a
     // multi-word entry matches even when the phrase is wrapped over a soft

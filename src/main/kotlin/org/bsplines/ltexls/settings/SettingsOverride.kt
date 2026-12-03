@@ -23,6 +23,7 @@ class SettingsOverride(
   private var latexCommands: Map<String, MapUpdate<String>>? = null
   private var latexEnvironments: Map<String, MapUpdate<String>>? = null
   private var markdownNodes: Map<String, MapUpdate<String>>? = null
+  private var markdownMath: Boolean? = null
   private var enablePickyRules: Boolean? = null
   private var motherTongueShortCode: String? = null
   private var languageModelRulesDirectory: String? = null
@@ -117,6 +118,7 @@ class SettingsOverride(
           _markdownNodes = overrideMap(newSettings.markdownNodes, it),
         )
     }
+    markdownMath?.let { newSettings = newSettings.copy(_markdownMath = it) }
     enablePickyRules?.let { newSettings = newSettings.copy(_enablePickyRules = it) }
     motherTongueShortCode?.let { newSettings = newSettings.copy(_motherTongueShortCode = it) }
     languageModelRulesDirectory?.let {
@@ -215,6 +217,11 @@ class SettingsOverride(
         markdownNodes,
         mapOf(node to MapUpdate.metaUpdate(action)),
       )
+  }
+
+  fun updateMarkdownMath(enabled: Boolean?) {
+    // enabled / disabled / fallback
+    markdownMath = enabled
   }
 
   fun updatePickyRules(enabled: Boolean?) {

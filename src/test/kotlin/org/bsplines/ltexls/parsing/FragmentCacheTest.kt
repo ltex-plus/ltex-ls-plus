@@ -128,6 +128,10 @@ class FragmentCacheTest {
     val base = Settings()
     assertNotEquals(key(base), key(Settings(_languageShortCode = "de-DE")))
     assertNotEquals(key(base), key(Settings(_allDictionaries = mapOf("en-US" to setOf("x")))))
+    // ltex.markdown.math changes how a fragment is parsed, so a change must
+    // re-check it.
+    assertNotEquals(key(base), key(Settings(_markdownMath = true)))
+    assertNotEquals(key(Settings(_markdownMath = true)), key(Settings(_markdownMath = false)))
   }
 
   @Test
