@@ -1,0 +1,32 @@
+# Copyright (C) 2019-2025
+# Julian Valentin, Daniel Spitzer, LTeX+ Development Community
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+name: "Commit Trailers"
+
+on:
+  pull_request:
+    branches:
+      - "develop"
+
+jobs:
+  check:
+    name: "Commit Trailers - Check Job"
+    runs-on: "ubuntu-latest"
+    permissions:
+      contents: read
+
+    steps:
+      - name: "Checkout Repository"
+        uses: "actions/checkout@v7"
+        with:
+          fetch-depth: 0
+
+      - name: "Check Commits for AI Agents Named as Authors"
+        env:
+          BASE_SHA: "${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+        run: "python3 tools/checkCommitTrailers.py \"$BASE_SHA\" \"$HEAD_SHA\""
