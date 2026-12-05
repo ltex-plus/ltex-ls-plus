@@ -52,7 +52,7 @@ If you like LT<sub>E</sub>X+, but are not able to contribute in any of these way
 
 ## How to Set Up the Project
 
-[As explained in the FAQ](https://ltex-plus.github.io/ltex-plus/faq.html#whats-the-difference-between-vscode-ltex-ltex-ls-and-languagetool), LT<sub>E</sub>X+ consists of two components: [vscode-ltex-plus](https://github.com/ltex-plus/vscode-ltex-plus) and [ltex-ls-plus](https://github.com/ltex-plus/ltex-ls-plus). This guide is only about the ltex-ls-plus part. If you want to change vscode-ltex-plus as well, [be sure to read and follow the contribution guidelines of ltex-ls-plus](https://ltex-plus.github.io/ltex-plus/vscode-ltex/contributing.html).
+[As explained in the FAQ](https://ltex-plus.github.io/ltex-plus/faq.html#whats-the-difference-between-vscode-ltex-ltex-ls-and-languagetool), LT<sub>E</sub>X+ consists of two components: [vscode-ltex-plus](https://github.com/ltex-plus/vscode-ltex-plus) and [ltex-ls-plus](https://github.com/ltex-plus/ltex-ls-plus). This guide is only about the ltex-ls-plus part. If you want to change vscode-ltex-plus as well, [be sure to read and follow the contribution guidelines of vscode-ltex-plus](https://ltex-plus.github.io/ltex-plus/vscode-ltex-plus/contributing.html).
 
 1. Install Java 21 JDK, Python, Git, and Apache Maven.
 2. Fork ltex-ls-plus on GitHub.
