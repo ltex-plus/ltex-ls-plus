@@ -187,6 +187,11 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
       """.trimIndent(),
       "This is a test: Dummy0. The book is $3, not $5.\n",
     )
+    // Math spans a CRLF line break as it spans an LF one.
+    assertPlainText(
+      "This is a test: ${"$"}E = mc^2\r\n$.\r\nThe book is $3, not $5.\r\n",
+      "This is a test: Dummy0. The book is $3, not $5.\n",
+    )
     assertPlainText(
       "Interesting: $1 \$2 3$.\n",
       "Interesting: Dummy0.\n",
@@ -220,6 +225,18 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
       """.trimIndent(),
       "This is a test.\n\nDummy0\n\nThis is another test.\n\n\n\n\n",
     )
+  }
+
+  // A "$" opens inline math that no later "$" in the paragraph can close: a "$"
+  // followed by a digit never closes math. Finding that out over a paragraph of
+  // a few kilobytes overflowed the stack. The paragraph has no math in it.
+  @Test
+  fun testUnclosedInlineMathInLongParagraph() {
+    val paragraph: String =
+      "Plans start at $9.99/mo. " +
+        "Each plan includes the same features as the one before it, and more. ".repeat(180) +
+        "The free plan costs $0.\n"
+    assertPlainText("# Pricing\n\n$paragraph", "Pricing\n\n$paragraph")
   }
 
   @Test

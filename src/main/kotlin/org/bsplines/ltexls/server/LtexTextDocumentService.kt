@@ -20,11 +20,15 @@ import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
+import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.PublishDiagnosticsParams
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.jsonrpc.CancelChecker
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures
 import org.eclipse.lsp4j.jsonrpc.messages.Either
@@ -80,21 +84,7 @@ class LtexTextDocumentService(
       this.languageServer.settingsManager.settings.checkFrequency != Settings.CheckFrequency.Manual
     ) {
       this.languageServer.singleThreadExecutorService.execute {
-        var exception: Exception? = null
-
-        try {
-          document.checkAndPublishDiagnosticsWithoutCache()
-          document.raiseExceptionIfCanceled()
-        } catch (e: ExecutionException) {
-          exception = e
-        } catch (e: InterruptedException) {
-          exception = e
-        }
-
-        if (exception != null) {
-          Tools.rethrowCancellationException(exception)
-          Logging.LOGGER.warning(I18n.format(exception))
-        }
+        checkAndPublishDiagnostics(document)
       }
     }
   }
@@ -123,21 +113,7 @@ class LtexTextDocumentService(
     if (document.beingChecked) document.cancelCheck()
 
     this.languageServer.singleThreadExecutorService.execute {
-      var exception: Exception? = null
-
-      try {
-        document.checkAndPublishDiagnosticsWithoutCache()
-        document.raiseExceptionIfCanceled()
-      } catch (e: ExecutionException) {
-        exception = e
-      } catch (e: InterruptedException) {
-        exception = e
-      }
-
-      if (exception != null) {
-        Tools.rethrowCancellationException(exception)
-        Logging.LOGGER.warning(I18n.format(exception))
-      }
+      checkAndPublishDiagnostics(document)
     }
   }
 
@@ -153,25 +129,58 @@ class LtexTextDocumentService(
       if (
         this.languageServer.settingsManager.settings.checkFrequency == Settings.CheckFrequency.Edit
       ) {
-        var exception: Exception? = null
-
-        try {
-          document.checkAndPublishDiagnosticsWithoutCache()
-          document.raiseExceptionIfCanceled()
-        } catch (e: ExecutionException) {
-          exception = e
-        } catch (e: InterruptedException) {
-          exception = e
-        }
-
-        if (exception != null) {
-          Tools.rethrowCancellationException(exception)
-          Logging.LOGGER.warning(I18n.format(exception))
-        }
+        checkAndPublishDiagnostics(document)
       }
     }
   }
 
+  // Runs in a task on singleThreadExecutorService, whose execute() keeps an
+  // exception that escapes the task in the task's future, where nothing reads
+  // it. So every failure is caught here, except a cancellation, with which a
+  // newer check replaces this one. A failure is logged and published as one
+  // error diagnostic, the only report of it that a client shows: an empty list
+  // would read as a document without findings, and publishing nothing leaves a
+  // client that waits for diagnostics, such as ltex-cli-plus, waiting forever.
+  @Suppress("TooGenericExceptionCaught")
+  internal fun checkAndPublishDiagnostics(document: LtexTextDocumentItem) {
+    var exception: Exception? = null
+
+    try {
+      document.checkAndPublishDiagnosticsWithoutCache()
+      document.raiseExceptionIfCanceled()
+    } catch (e: ExecutionException) {
+      exception = e
+    } catch (e: InterruptedException) {
+      exception = e
+    } catch (e: Throwable) {
+      Tools.rethrowCancellationException(e)
+      Logging.LOGGER.severe(I18n.format("couldNotCheckDocument", e, document.uri))
+      publishCheckFailure(document, e)
+    }
+
+    if (exception != null) {
+      Tools.rethrowCancellationException(exception)
+      Logging.LOGGER.warning(I18n.format(exception))
+    }
+  }
+
+  private fun publishCheckFailure(
+    document: LtexTextDocumentItem,
+    throwable: Throwable,
+  ) {
+    val diagnostic =
+      Diagnostic(
+        Range(Position(0, 0), Position(0, 0)),
+        I18n.format("couldNotCheckThisDocument", throwable.toString()),
+        DiagnosticSeverity.Error,
+        CodeActionProvider.DIAGNOSTIC_SOURCE,
+      )
+    this.languageServer.languageClient?.publishDiagnostics(
+      PublishDiagnosticsParams(document.uri, listOf(diagnostic)),
+    )
+  }
+
+  @Suppress("TooGenericExceptionCaught")
   override fun codeAction(
     params: CodeActionParams,
   ): CompletableFuture<List<Either<Command, CodeAction>>> {
@@ -205,6 +214,15 @@ class LtexTextDocumentService(
       } catch (e: InterruptedException) {
         Tools.rethrowCancellationException(e)
         Logging.LOGGER.warning(I18n.format(e))
+        emptyList()
+      } catch (e: Throwable) {
+        // A check that fails is reported as an error diagnostic (see
+        // checkAndPublishDiagnostics), and the code actions for that diagnostic
+        // run the check again. An error response would stop a client that asks
+        // for the code actions of each diagnostic before it shows it, such as
+        // ltex-cli-plus, so the failure is logged and answered with none.
+        Tools.rethrowCancellationException(e)
+        Logging.LOGGER.severe(I18n.format("couldNotCheckDocument", e, uri))
         emptyList()
       }
     }

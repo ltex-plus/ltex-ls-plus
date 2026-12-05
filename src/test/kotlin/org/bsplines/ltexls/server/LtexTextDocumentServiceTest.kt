@@ -8,12 +8,22 @@
 
 package org.bsplines.ltexls.server
 
+import org.bsplines.ltexls.client.LtexLanguageClient
+import org.bsplines.ltexls.client.MockLtexLanguageClient
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.ConfigurationParams
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.PublishDiagnosticsParams
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
@@ -21,8 +31,11 @@ import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class LtexTextDocumentServiceTest {
@@ -41,6 +54,59 @@ class LtexTextDocumentServiceTest {
     )
     service.didSave(DidSaveTextDocumentParams(versionedDocument))
     service.didClose(DidCloseTextDocumentParams(versionedDocument))
+  }
+
+  // The check runs in a task on singleThreadExecutorService, which keeps what
+  // the task throws in its future. A check that fails publishes one error
+  // diagnostic, so that a client waiting for diagnostics gets them.
+  @Test
+  fun testCheckThatFailsPublishesErrorDiagnostic() {
+    val server = LtexLanguageServer()
+    val client = MockLtexLanguageClient()
+    server.connect(clientWhoseConfigurationThrows(client, StackOverflowError()))
+    val document = TextDocumentItem("untitled:test.md", "markdown", 1, "This is a test.\n")
+
+    server.ltexTextDocumentService.didOpen(DidOpenTextDocumentParams(document))
+    server.singleThreadExecutorService.submit(Runnable {}).get()
+
+    assertEquals(1, client.publishDiagnosticsParamsList.size)
+    val params: PublishDiagnosticsParams = client.publishDiagnosticsParamsList[0]
+    assertEquals(document.uri, params.uri)
+    assertEquals(1, params.diagnostics.size)
+    val diagnostic: Diagnostic = params.diagnostics[0]
+    assertEquals(DiagnosticSeverity.Error, diagnostic.severity)
+    assertEquals("LTeX", diagnostic.source)
+    assertEquals(Range(Position(0, 0), Position(0, 0)), diagnostic.range)
+    assertEquals(
+      "Could not check this document: java.lang.StackOverflowError",
+      diagnostic.message.left,
+    )
+
+    // ltex-cli-plus then asks for the code actions of each diagnostic before it
+    // prints it. They run the check again, which fails again, and the answer is
+    // no code actions rather than an error.
+    val codeActionParams =
+      CodeActionParams(
+        TextDocumentIdentifier(document.uri),
+        diagnostic.range,
+        CodeActionContext(listOf(diagnostic)),
+      )
+    assertEquals(emptyList(), server.ltexTextDocumentService.codeAction(codeActionParams).get())
+  }
+
+  // A newer check cancels this one with a CancellationException, which still
+  // ends the task without publishing anything.
+  @Test
+  fun testCanceledCheckPublishesNothing() {
+    val server = LtexLanguageServer()
+    val client = MockLtexLanguageClient()
+    server.connect(clientWhoseConfigurationThrows(client, CancellationException()))
+    val document = LtexTextDocumentItem(server, "untitled:test.md", "markdown", 1, "Test.\n")
+
+    assertFailsWith<CancellationException> {
+      server.ltexTextDocumentService.checkAndPublishDiagnostics(document)
+    }
+    assertTrue(client.publishDiagnosticsParamsList.isEmpty())
   }
 
   @Test
@@ -84,5 +150,19 @@ class LtexTextDocumentServiceTest {
     val unknownDocParams = CompletionParams()
     unknownDocParams.textDocument = TextDocumentIdentifier("untitled:does-not-exist.md")
     assertEmptyCompletionListOnWire(service.completion(unknownDocParams).get())
+  }
+
+  companion object {
+    // A client that records diagnostics in `client` and throws `throwable` when
+    // the check asks it for the configuration.
+    private fun clientWhoseConfigurationThrows(
+      client: MockLtexLanguageClient,
+      throwable: Throwable,
+    ): LtexLanguageClient =
+      object : LtexLanguageClient by client {
+        override fun configuration(
+          configurationParams: ConfigurationParams,
+        ): CompletableFuture<List<Any>> = throw throwable
+      }
   }
 }
