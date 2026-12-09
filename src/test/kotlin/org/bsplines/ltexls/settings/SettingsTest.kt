@@ -26,6 +26,32 @@ import kotlin.test.assertTrue
 
 class SettingsTest {
   @Test
+  fun testIsLanguageToolPremium() {
+    fun isPremium(
+      uri: String,
+      username: String = "user",
+      apiKey: String = "key",
+    ): Boolean =
+      Settings(
+        _languageToolHttpServerUri = uri,
+        _languageToolOrgUsername = username,
+        _languageToolOrgApiKey = apiKey,
+      ).isLanguageToolPremium
+
+    assertTrue(isPremium("https://api.languagetoolplus.com"))
+    assertTrue(isPremium("https://API.languagetoolplus.com/v2"))
+    // Without credentials, the Premium endpoint checks like the free one.
+    assertFalse(isPremium("https://api.languagetoolplus.com", apiKey = ""))
+    assertFalse(isPremium("https://api.languagetoolplus.com", username = ""))
+    // The free server, a self-hosted one, and the bundled LanguageTool (no URI,
+    // as in the offline fallback).
+    assertFalse(isPremium("https://api.languagetool.org"))
+    assertFalse(isPremium("http://localhost:8081"))
+    assertFalse(isPremium(""))
+    assertFalse(isPremium("not a uri"))
+  }
+
+  @Test
   fun testExpandExternalDictionaryFiles() {
     val dictionaryFile: File = File.createTempFile("ltex-dict-", ".txt")
     dictionaryFile.writeText("alpha\nbeta\n\n")

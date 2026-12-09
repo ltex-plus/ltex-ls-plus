@@ -9,6 +9,7 @@
 package org.bsplines.ltexls.server
 
 import org.apache.commons.text.StringEscapeUtils
+import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableException
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
@@ -48,6 +49,12 @@ class DocumentChecker(
   // only a SettingsManager) working with a private cache each. The server passes
   // its shared, swept instance.
   val fragmentCache: FragmentCache = FragmentCache(),
+  // Asks the operating system for a route to the HTTP server, and returns the
+  // failure when there is none. Tests pass a function that returns a failure,
+  // to stand in for a laptop that is offline when the server is a real one.
+  private val findRouteFailure: () -> LanguageToolHttpServerUnreachableException? = {
+    findRouteFailure(settingsManager)
+  },
 ) {
   private var simpleLanguageIdentifier: SimpleLanguageIdentifier
 
@@ -83,6 +90,13 @@ class DocumentChecker(
   // answers again. Used to log the switch once in each direction and to clear
   // the fragment cache when the server is back.
   private var offlineFallbackActive = false
+
+  // Set for a check while the laptop has no route to the HTTP server; the route
+  // is checked once at the start of each check. The text is then converted
+  // for the bundled LanguageTool (with Premium, German gets a different
+  // placeholder; see DummyGenerator) and checked by it, or the failure is
+  // logged, without sending a request.
+  private var routeFailure: LanguageToolHttpServerUnreachableException? = null
 
   private fun fragmentizeDocument(
     document: LtexTextDocumentItem,
@@ -131,7 +145,13 @@ class DocumentChecker(
         CodeAnnotatedTextBuilder.create(codeLanguageId)
       }
 
-    builder.setSettings(codeFragment.settings)
+    builder.setSettings(
+      if (this.routeFailure != null) {
+        codeFragment.settings.copy(_languageToolHttpServerUri = "")
+      } else {
+        codeFragment.settings
+      },
+    )
     builder.addCode(codeFragment.code)
     val annotatedText: AnnotatedText = builder.build()
     return AnnotatedTextFragment(
@@ -281,18 +301,16 @@ class DocumentChecker(
       return languageToolInterface.check(annotatedTextFragment)
     }
 
+    val routeFailure: LanguageToolHttpServerUnreachableException? = this.routeFailure
+    if (routeFailure != null) {
+      return checkWhenUnreachable(annotatedTextFragment, settings, routeFailure)
+    }
+
     val matches: List<LanguageToolRuleMatch> =
       try {
         languageToolInterface.check(annotatedTextFragment)
       } catch (e: LanguageToolHttpServerUnreachableException) {
-        if (!settings.languageToolHttpServerOfflineFallback) {
-          Logging.LOGGER.severe(
-            I18n.format("couldNotSendHttpRequestToLanguageTool", e.reason),
-          )
-          return emptyList()
-        }
-
-        return checkWithOfflineFallback(annotatedTextFragment, settings, e)
+        return checkWhenUnreachable(annotatedTextFragment, settings, e)
       }
 
     if (this.offlineFallbackActive) {
@@ -306,6 +324,19 @@ class DocumentChecker(
     }
 
     return matches
+  }
+
+  private fun checkWhenUnreachable(
+    annotatedTextFragment: AnnotatedTextFragment,
+    settings: Settings,
+    e: LanguageToolHttpServerUnreachableException,
+  ): List<LanguageToolRuleMatch> {
+    if (!settings.languageToolHttpServerOfflineFallback) {
+      Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e.reason))
+      return emptyList()
+    }
+
+    return checkWithOfflineFallback(annotatedTextFragment, settings, e)
   }
 
   private fun checkWithOfflineFallback(
@@ -457,6 +488,8 @@ class DocumentChecker(
   ): Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> {
     this.lastCheckedDocument = document
     val originalSettings: Settings = this.settingsManager.settings
+    this.routeFailure =
+      if (originalSettings.languageToolHttpServerUri.isNotEmpty()) this.findRouteFailure() else null
     val rangeStartPos: Int? = if (range != null) document.convertPosition(range.start) else null
 
     try {
@@ -770,6 +803,16 @@ class DocumentChecker(
 
   companion object {
     private const val MAX_LOG_TEXT_LENGTH = 100
+
+    private fun findRouteFailure(
+      settingsManager: SettingsManager,
+    ): LanguageToolHttpServerUnreachableException? =
+      try {
+        (settingsManager.languageToolInterface as? LanguageToolHttpInterface)?.checkRouteToServer()
+        null
+      } catch (e: LanguageToolHttpServerUnreachableException) {
+        e
+      }
 
     private fun shouldSkipCheck(
       codeLanguageId: String,

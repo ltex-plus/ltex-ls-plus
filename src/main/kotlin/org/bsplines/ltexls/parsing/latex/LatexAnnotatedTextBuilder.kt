@@ -775,7 +775,12 @@ class LatexAnnotatedTextBuilder(
 
     val dummy: String =
       if (isTextMode(this.curMode)) {
-        dummyGenerator.generate(this.language, this.dummyCounter++, startsWithVowel)
+        dummyGenerator.generate(
+          this.language,
+          this.dummyCounter++,
+          startsWithVowel,
+          this.languageToolPremium,
+        )
       } else if (this.isMathEmpty) {
         if (this.curMode == Mode.DisplayMath) {
           if (this.lastSpace.isEmpty()) " " else ""
@@ -785,13 +790,17 @@ class LatexAnnotatedTextBuilder(
       } else if (this.curMode == Mode.DisplayMath) {
         (
           (if (this.lastSpace.isEmpty()) " " else "") +
-            dummyGenerator.generate(this.language, this.dummyCounter++) +
+            dummyGenerator.generate(
+              this.language,
+              this.dummyCounter++,
+              languageToolPremium = this.languageToolPremium,
+            ) +
             this.dummyLastPunctuation +
             (if (this.modeStack.lastOrNull() == Mode.InlineText) this.dummyLastSpace else " ")
         )
       } else {
         (
-          dummyGenerator.generate(language, dummyCounter++, startsWithVowel) +
+          dummyGenerator.generate(language, dummyCounter++, startsWithVowel, languageToolPremium) +
             this.dummyLastPunctuation + this.dummyLastSpace
         )
       }

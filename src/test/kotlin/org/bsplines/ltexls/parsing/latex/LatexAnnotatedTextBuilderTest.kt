@@ -423,6 +423,21 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       "This is a test: Ina0. Second sentence: a, b, Dummy1, c. ",
     )
     assertPlainText(
+      "Das ist ein Test: \$E = mc^2$, ${"$"}f$ und ${"$"}b$.\n",
+      "Das ist ein Test: Ina0, Ina1 und Dummy2. ",
+      Settings(_languageShortCode = "de-DE"),
+    )
+    assertPlainText(
+      "Das ist ein Test: \$E = mc^2$, ${"$"}f$ und ${"$"}b$.\n",
+      "Das ist ein Test: KiloTango0, KiloTango1 und KiloTango2. ",
+      Settings(
+        _languageShortCode = "de-DE",
+        _languageToolHttpServerUri = "https://api.languagetoolplus.com",
+        _languageToolOrgUsername = "user",
+        _languageToolOrgApiKey = "key",
+      ),
+    )
+    assertPlainText(
       "C'est un test: \$E = mc^2$.\n",
       "C'est un test: Jimmy-0. ",
       Settings(_languageShortCode = "fr"),

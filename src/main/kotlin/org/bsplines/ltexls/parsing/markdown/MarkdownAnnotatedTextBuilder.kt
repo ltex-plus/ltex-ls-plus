@@ -148,7 +148,11 @@ class MarkdownAnnotatedTextBuilder(
   }
 
   private fun generateDummy(): String =
-    DummyGenerator.getInstance().generate(this.language, this.dummyCounter++)
+    DummyGenerator.getInstance().generate(
+      this.language,
+      this.dummyCounter++,
+      languageToolPremium = this.languageToolPremium,
+    )
 
   override fun addCode(code: String): MarkdownAnnotatedTextBuilder {
     val document: Document = this.parser.parse(code)

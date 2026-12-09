@@ -48,6 +48,10 @@ abstract class CodeAnnotatedTextBuilder(
   protected var dummyGenerator: DummyGenerator = DummyGenerator.getInstance()
   protected var dummyCounter = 0
 
+  // Whether the text goes to LanguageTool Premium, which selects the German
+  // placeholder; see DummyGenerator.PREMIUM_GERMAN_DUMMY_WORD.
+  protected var languageToolPremium: Boolean = false
+
   // Entries from settings plus format-specific entries discovered while parsing.
   // The masker is created in build(), after subclasses have seen the whole document.
   private var configuredDictionary: Set<String> = emptySet()
@@ -84,6 +88,7 @@ abstract class CodeAnnotatedTextBuilder(
 
   open fun setSettings(settings: Settings) {
     this.language = settings.languageShortCode
+    this.languageToolPremium = settings.isLanguageToolPremium
     // Normally mask only the current language's dictionary. Under
     // ltex.language="auto" the language is resolved later (server-side on the
     // HTTP path), so settings.dictionary — keyed on the literal "auto" — is
