@@ -162,8 +162,6 @@ class LanguageToolHttpInterface(
     if (timeoutSeconds > 0) builder.timeout(Duration.ofSeconds(timeoutSeconds))
     val httpRequest: HttpRequest = builder.build()
 
-    checkRouteToServer()
-
     return try {
       this.httpClient.send(httpRequest, BodyHandlers.ofString())
     } catch (e: ConnectException) {
@@ -190,8 +188,9 @@ class LanguageToolHttpInterface(
     }
   }
 
-  // Detects a laptop that is not connected to the internet, before the check
-  // is sent. The client keeps its connection to the server open between
+  // Detects a laptop that is not connected to the internet. DocumentChecker
+  // calls it once at the start of each check, before the text is converted
+  // and sent. The client keeps its connection to the server open between
   // checks, and when the laptop goes offline that connection reports no
   // error: a check sent over it would wait until the network is back.
   // "Connecting" a UDP socket asks the operating system for a route to the
@@ -202,7 +201,7 @@ class LanguageToolHttpInterface(
   // none of them has a route. This does not test whether the server works;
   // a server that does not answer is ended by
   // ltex.languageToolHttpServerTimeoutSeconds.
-  private fun checkRouteToServer() {
+  fun checkRouteToServer() {
     val uri: URI = this.uri ?: return
     val port: Int =
       when {
