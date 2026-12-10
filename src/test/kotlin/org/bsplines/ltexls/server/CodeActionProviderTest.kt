@@ -19,9 +19,12 @@ import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.languagetool.rules.RuleMatch
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class CodeActionProviderTest {
   // In server-managed mode a quick fix can only be carried out when the setting
@@ -51,6 +54,44 @@ class CodeActionProviderTest {
     } finally {
       externalFile.delete()
     }
+  }
+
+  // A spelling match on the placeholder of a formula offers no dictionary entry:
+  // the placeholder's number changes when the text above it changes.
+  @Test
+  fun testPlaceholderIsNotOfferedForDictionary() {
+    val code = "We use \$x\$ here.\n"
+    val document: LtexTextDocumentItem = DocumentCheckerTest.createDocument("latex", code)
+    val settingsManager = SettingsManager()
+    val fragments: List<AnnotatedTextFragment> =
+      DocumentChecker(settingsManager).check(document).second
+    assertEquals("We use Ina0 here. ", fragments[0].annotatedText.plainText)
+
+    fun offersDictionary(word: String): Boolean {
+      val match: LanguageToolRuleMatch =
+        LanguageToolRuleMatch.fromLanguageTool(
+          "MORFOLOGIK_RULE_EN_US",
+          null,
+          code.indexOf(word),
+          code.indexOf(word) + word.length,
+          "Possible spelling mistake found.",
+          emptyList(),
+          RuleMatch.Type.Hint,
+          fragments[0],
+        )
+      val params =
+        CodeActionParams(
+          TextDocumentIdentifier(document.uri),
+          Range(Position(0, 0), Position(100, 0)),
+          CodeActionContext(emptyList()),
+        )
+      return CodeActionProvider(settingsManager)
+        .generate(params, document, Pair(listOf(match), fragments))
+        .any { it.right?.command?.command == "_ltex.addToDictionary" }
+    }
+
+    assertFalse(offersDictionary("\$x\$"))
+    assertTrue(offersDictionary("here"))
   }
 
   companion object {
