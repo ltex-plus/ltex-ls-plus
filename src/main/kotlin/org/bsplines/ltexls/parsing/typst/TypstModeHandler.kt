@@ -15,15 +15,21 @@ class TypstModeHandler(
 ) {
   private var mathMode = false
   private var mathModeString = false
-  private var mathModeStringCounter = 0
 
+  val isInMath: Boolean
+    get() = this.mathMode
+
+  // A formula is one placeholder, added at its closing `$`. A string in it, such
+  // as `"max"` in `$v_"max"$`, is checked as a label.
   fun processMathBlock() {
     if (typstTextBuilder.characterProcessed) return
-    if (typstTextBuilder.curString == "$") {
-      // Start or end of math mode
+    if ((typstTextBuilder.curString == "$") && !mathModeString) {
       mathMode = !mathMode
-      if (!mathMode) mathModeStringCounter = 0
-      typstTextBuilder.addMarkup(typstTextBuilder.curString)
+      if (mathMode) {
+        typstTextBuilder.addMarkup(typstTextBuilder.curString)
+      } else {
+        typstTextBuilder.addMarkup(typstTextBuilder.curString, typstTextBuilder.generateDummy())
+      }
     } else if (mathMode) {
       processMathMode()
     }
@@ -31,19 +37,15 @@ class TypstModeHandler(
 
   private fun processMathMode() {
     if (typstTextBuilder.curString == "\"") {
-      // Start or end of String within math mode
       mathModeString = !mathModeString
-      if (mathModeString && mathModeStringCounter > 0) {
-        typstTextBuilder.addMarkup(QUOTATION_MARK_WHITESPACE_REGEX, " ")
+      if (mathModeString) {
+        typstTextBuilder.addMarkup(typstTextBuilder.curString)
+        typstTextBuilder.mathLabels.start(typstTextBuilder.sourcePosition)
       } else {
-        // First String of current math mode does not get a leading space
-        typstTextBuilder.addMarkup(QUOTATION_MARK_WHITESPACE_REGEX)
+        typstTextBuilder.mathLabels.end()
+        typstTextBuilder.addMarkup(typstTextBuilder.curString)
       }
-      mathModeStringCounter++
     } else if (mathModeString) {
-      typstTextBuilder.addMarkup(WHITESPACE_QUOTATION_MARK_REGEX)
-      typstTextBuilder.addMarkup(TypstAnnotatedTextBuilder.LEADING_WHITESPACE_REGEX, " ")
-      // String within math mode to be spell checked
       typstTextBuilder.addText(typstTextBuilder.curString)
     } else {
       typstTextBuilder.addMarkup(typstTextBuilder.curString)
@@ -177,9 +179,6 @@ class TypstModeHandler(
   }
 
   companion object {
-    private val QUOTATION_MARK_WHITESPACE_REGEX = Regex("^\"\\s*")
-    private val WHITESPACE_QUOTATION_MARK_REGEX = Regex("^\\s*(?=\")")
-
     // Never let the match run past the closing quotation mark: doing so used to
     // leave code mode's string state stuck on for the rest of the document
     // (e.g. `numbering("I.", n.pos())`), which made every following `#set` and

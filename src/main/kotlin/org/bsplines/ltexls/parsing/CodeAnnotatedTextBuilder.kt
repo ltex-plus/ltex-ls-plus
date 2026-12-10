@@ -46,7 +46,7 @@ abstract class CodeAnnotatedTextBuilder(
   // into a token derived from the user's own text. See build().
   protected var language: String = "en-US"
   protected var dummyGenerator: DummyGenerator = DummyGenerator.getInstance()
-  protected var dummyCounter = 0
+  internal var dummyCounter = 0
 
   // Whether the text goes to LanguageTool Premium, which selects the German
   // placeholder; see DummyGenerator.PREMIUM_GERMAN_DUMMY_WORD.
@@ -68,6 +68,12 @@ abstract class CodeAnnotatedTextBuilder(
   // open, the text and markup a subclass adds go to the label, and their source
   // is added to the formula's markup. Read labels after build().
   protected val labelCollector = LabelCollector()
+
+  // Source characters added so far: where the next text or markup starts.
+  protected var sourcePos = 0
+    private set
+  protected var settings = Settings()
+    private set
 
   val labels: List<AnnotatedTextFragment.Label>
     get() = this.labelCollector.labels
@@ -95,6 +101,7 @@ abstract class CodeAnnotatedTextBuilder(
   }
 
   open fun setSettings(settings: Settings) {
+    this.settings = settings
     this.language = settings.languageShortCode
     this.languageToolPremium = settings.isLanguageToolPremium
     // Normally mask only the current language's dictionary. Under
@@ -128,6 +135,7 @@ abstract class CodeAnnotatedTextBuilder(
       }
       curType = TextPart.Type.TEXT
       curText.append(text)
+      this.sourcePos += text.length
     }
 
     return this
@@ -171,6 +179,7 @@ abstract class CodeAnnotatedTextBuilder(
     curType = TextPart.Type.MARKUP
     curMarkup.append(markup)
     curInterpretAs.append(interpretAs)
+    this.sourcePos += markup.length
   }
 
   // Join each multi-word dictionary occurrence into a single token before the
