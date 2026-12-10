@@ -19,41 +19,37 @@ class DummyGenerator private constructor(
     languageToolPremium: Boolean = false,
   ): String {
     val lang = language.lowercase()
+    val word: String? =
+      (if (this.plural) PLURAL_WORDS else SINGULAR_WORDS)
+        .entries
+        .firstOrNull { lang.startsWith(it.key) }
+        ?.value
 
-    if (languageToolPremium && !this.plural && lang.startsWith("de")) {
-      return "$PREMIUM_GERMAN_DUMMY_WORD$number"
-    }
-
-    val pluralSuffixMap =
-      mapOf(
-        "sv" to "Dumma-$number",
-        "es" to "Maniquíes-$number",
-        "nl" to "Dummy's+$number",
-        "de" to "Dummys",
-      )
-
-    val singularSuffixMap =
-      mapOf(
-        "fr" to "Jimmy-$number",
-        "sv" to "Dummy-$number",
-        "es" to "Maniquí-$number",
-        "nl" to "Dummy+$number",
-        "pl" to "Atrapa-$number",
-      )
-
-    if (this.plural) {
-      for ((prefix, suffix) in pluralSuffixMap) {
-        if (lang.startsWith(prefix)) return suffix
+    return when {
+      languageToolPremium && !this.plural && lang.startsWith("de") -> {
+        "$PREMIUM_GERMAN_DUMMY_WORD$number"
       }
-      return "Dummies"
-    }
 
-    for ((prefix, suffix) in singularSuffixMap) {
-      if (lang.startsWith(prefix)) return suffix
-    }
+      this.plural && lang.startsWith("de") -> {
+        "Dummys"
+      }
 
-    if (vowel || this.vowel) return "Ina$number"
-    return "Dummy$number"
+      word != null -> {
+        "$word$number"
+      }
+
+      this.plural -> {
+        "Dummies"
+      }
+
+      vowel || this.vowel -> {
+        "$VOWEL_DUMMY_WORD$number"
+      }
+
+      else -> {
+        "$DUMMY_WORD$number"
+      }
+    }
   }
 
   companion object {
@@ -74,6 +70,41 @@ class DummyGenerator private constructor(
     // the bundled one). When Premium cannot be reached and the bundled
     // LanguageTool checks instead, DocumentChecker converts the text without it.
     const val PREMIUM_GERMAN_DUMMY_WORD = "KiloTango"
+
+    private const val DUMMY_WORD = "Dummy"
+    private const val VOWEL_DUMMY_WORD = "Ina"
+
+    // The words that precede the number of a placeholder, by language prefix.
+    private val SINGULAR_WORDS: Map<String, String> =
+      mapOf(
+        "fr" to "Jimmy-",
+        "sv" to "Dummy-",
+        "es" to "Maniquí-",
+        "nl" to "Dummy+",
+        "pl" to "Atrapa-",
+      )
+    private val PLURAL_WORDS: Map<String, String> =
+      mapOf(
+        "sv" to "Dumma-",
+        "es" to "Maniquíes-",
+        "nl" to "Dummy's+",
+      )
+
+    // Matches every placeholder that carries a number, in all languages. It is
+    // built from the words above, so that it knows every word that generate()
+    // can return.
+    val NUMBERED_DUMMY_REGEX_STRING: String =
+      (
+        listOf(DUMMY_WORD, VOWEL_DUMMY_WORD, PREMIUM_GERMAN_DUMMY_WORD) +
+          SINGULAR_WORDS.values +
+          PLURAL_WORDS.values
+      ).joinToString("|", "(?:", ")[0-9]+") { escapeForRegex(it) }
+    val NUMBERED_DUMMY_REGEX = Regex(NUMBERED_DUMMY_REGEX_STRING)
+
+    // Regex.escape() would quote the word as `\Q...\E`. The string above ends up
+    // in `ltex.hiddenFalsePositives`, so it escapes each special character instead.
+    private fun escapeForRegex(word: String): String =
+      word.replace(Regex("""[\\^$.|?*+()\[\]{}]"""), """\\$0""")
 
     private val INSTANCE = DummyGenerator()
     private val INSTANCE_PLURAL = DummyGenerator(plural = true)

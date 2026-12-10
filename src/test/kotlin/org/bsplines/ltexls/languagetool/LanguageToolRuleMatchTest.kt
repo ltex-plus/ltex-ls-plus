@@ -9,6 +9,7 @@
 package org.bsplines.ltexls.languagetool
 
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
+import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeFragment
 import org.bsplines.ltexls.parsing.org.OrgAnnotatedTextBuilder
 import org.bsplines.ltexls.server.LtexLanguageServer
@@ -285,5 +286,101 @@ class LanguageToolRuleMatchTest {
         "QB_NEW_PT_OTHER_ERROR_IDS_REPLACEMENT_OTHER",
       ),
     )
+  }
+
+  private fun buildLatexFragment(
+    code: String,
+    settings: Settings,
+  ): AnnotatedTextFragment {
+    val annotatedText: AnnotatedText =
+      CodeAnnotatedTextBuilder
+        .create("latex")
+        .apply { setSettings(settings) }
+        .addCode(code)
+        .build()
+    val document =
+      LtexTextDocumentItem(LtexLanguageServer(), "untitled:test.tex", "latex", 1, code)
+    return AnnotatedTextFragment(annotatedText, CodeFragment("latex", code, 0, settings), document)
+  }
+
+  private fun matchFragment(
+    fragment: AnnotatedTextFragment,
+    from: String,
+    to: String,
+    message: String,
+    suggestedReplacements: List<String>,
+  ): LanguageToolRuleMatch {
+    val code: String = fragment.codeFragment.code
+    return LanguageToolRuleMatch.fromLanguageTool(
+      "SOME_RULE",
+      null,
+      code.indexOf(from),
+      code.indexOf(to) + to.length,
+      message,
+      suggestedReplacements,
+      RuleMatch.Type.Hint,
+      fragment,
+    )
+  }
+
+  // A suggestion that repeats a placeholder gets the formula back, and one that
+  // drops the placeholder of a formula inside the match is not offered.
+  @Test
+  fun testPlaceholdersAreRestoredInSuggestions() {
+    val settings =
+      Settings(
+        _languageShortCode = "de-DE",
+        _languageToolHttpServerUri = "https://api.languagetoolplus.com",
+        _languageToolOrgUsername = "user",
+        _languageToolOrgApiKey = "key",
+      )
+    val fragment: AnnotatedTextFragment =
+      buildLatexFragment("Unter dem Winkel \$\\alpha\$ ist es klein.\n", settings)
+    assertEquals("Unter dem Winkel KiloTango0 ist es klein. ", fragment.annotatedText.plainText)
+
+    val match: LanguageToolRuleMatch =
+      matchFragment(
+        fragment,
+        "dem",
+        "\$\\alpha\$",
+        "Meinten Sie 'unter dem Winkel KiloTango0'?",
+        listOf("dem Winkel KiloTango0,", "dem Winkel α", "den Winkel KiloTango0"),
+      )
+    assertEquals(
+      listOf("dem Winkel \$\\alpha\$,", "den Winkel \$\\alpha\$"),
+      match.suggestedReplacements,
+    )
+    assertEquals("Meinten Sie 'unter dem Winkel \$\\alpha\$'?", match.message)
+
+    // A match outside the formula keeps every suggestion.
+    val otherMatch: LanguageToolRuleMatch =
+      matchFragment(fragment, "klein", "klein", "Message", listOf("kleiner", "groß"))
+    assertEquals(listOf("kleiner", "groß"), otherMatch.suggestedReplacements)
+  }
+
+  // The plain text of a formula can hold punctuation after the placeholder, or
+  // two placeholders. Without Premium, the placeholders are `Dummy` and `Ina`.
+  @Test
+  fun testPlaceholdersAreRestoredWithPunctuationAndPairs() {
+    val fragment: AnnotatedTextFragment =
+      buildLatexFragment(
+        "We use \$x.\$ Then \\cite{a}\$y\$ holds.\n",
+        Settings(_languageShortCode = "en-US"),
+      )
+    assertEquals("We use Ina0. Then Dummy1Dummy2 holds. ", fragment.annotatedText.plainText)
+
+    val match: LanguageToolRuleMatch =
+      matchFragment(fragment, "use", "\$x.\$", "Message", listOf("used Ina0.", "used Ina0"))
+    assertEquals(listOf("used \$x.\$", "used \$x.\$"), match.suggestedReplacements)
+
+    val pairMatch: LanguageToolRuleMatch =
+      matchFragment(
+        fragment,
+        "Then",
+        "\$y\$",
+        "Message",
+        listOf("Then Dummy1Dummy2,", "Then Dummy1"),
+      )
+    assertEquals(listOf("Then \\cite{a}\$y\$,"), pairMatch.suggestedReplacements)
   }
 }
