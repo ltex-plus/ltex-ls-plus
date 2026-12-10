@@ -51,6 +51,32 @@ class SettingsTest {
     assertFalse(isPremium("not a uri"))
   }
 
+  // ltex.labels.disabledRules replaces the default for the languages it lists.
+  // It is read from the ordinary settings: the workspace-specific settings that
+  // VS Code sends hold only dictionary, disabledRules, enabledRules and
+  // hiddenFalsePositives.
+  @Test
+  fun testLabelsDisabledRules() {
+    val germanRules = JsonArray()
+    germanRules.add("QB_NEW_*_PUNCTUATION_*")
+    val byLanguage = JsonObject()
+    byLanguage.add("de-DE", germanRules)
+    val labels = JsonObject()
+    labels.add("disabledRules", byLanguage)
+    val jsonSettings = JsonObject()
+    jsonSettings.add("labels", labels)
+
+    val jsonWorkspaceSpecificSettings = JsonObject()
+    jsonWorkspaceSpecificSettings.add("disabledRules", JsonObject())
+
+    val settings: Settings = Settings.fromJson(jsonSettings, jsonWorkspaceSpecificSettings)
+    assertEquals(
+      setOf("QB_NEW_*_PUNCTUATION_*"),
+      settings.copy(_languageShortCode = "de-DE").labelsDisabledRules,
+    )
+    assertEquals(Settings.DEFAULT_LABELS_DISABLED_RULES, settings.labelsDisabledRules)
+  }
+
   @Test
   fun testExpandExternalDictionaryFiles() {
     val dictionaryFile: File = File.createTempFile("ltex-dict-", ".txt")
