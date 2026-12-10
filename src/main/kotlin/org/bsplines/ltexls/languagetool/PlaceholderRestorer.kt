@@ -34,7 +34,7 @@ internal object PlaceholderRestorer {
     if (placeholders.isEmpty()) return replacements
 
     val coveredPlaceholders: List<AnnotatedTextFragment.Placeholder> =
-      placeholders.filter { (it.fromPos < toPos) && (it.toPos > fromPos) }
+      placeholders.filter { it.overlaps(fromPos, toPos) }
     val coveredWords: List<String> = coveredPlaceholders.flatMap { it.words }
     val allWords: List<String> = placeholders.flatMap { it.words }
 

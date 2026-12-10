@@ -32,6 +32,15 @@ class LatexAnnotatedTextBuilder(
   private var modeStack: ArrayDeque<Mode> = ArrayDeque(listOf(Mode.ParagraphText))
   private var curMode: Mode = Mode.ParagraphText
 
+  // While the content of `\text{...}` in math is converted as a label: the size
+  // of the mode stack inside its braces, and the state of the surrounding text,
+  // which the label must not change.
+  private var labelModeStackSize = 0
+  private var lastSpaceBeforeLabel = ""
+  private var lastPunctuationBeforeLabel = ""
+  private var dummyLastPunctuationBeforeLabel = ""
+  private var mathVowelStateBeforeLabel = MathVowelState.Undecided
+
   private val commandSignatures: MutableList<LatexCommandSignature> =
     ArrayList(LatexAnnotatedTextBuilderDefaults.DEFAULT_LATEX_COMMAND_SIGNATURES)
   private var commandSignatureMap: Map<String, List<LatexCommandSignature>> =
@@ -220,7 +229,29 @@ class LatexAnnotatedTextBuilder(
       var argumentsProcessed = false
       var interpretAs = ""
 
-      if (MATH_ENVIRONMENTS.contains(environmentName)) {
+      val tcolorboxMathOptions: String =
+        if (isBeginEnvironment && (environmentName == "tcolorbox")) {
+          matchFromPositionAsString(
+            TCOLORBOX_MATH_OPTIONS_REGEX,
+            this.pos + command.length + argument.length,
+          )
+        } else {
+          ""
+        }
+
+      if (tcolorboxMathOptions.isNotEmpty()) {
+        // `\begin{tcolorbox}[ams equation]` is a displayed equation.
+        addMarkup(command + argument + tcolorboxMathOptions)
+        enterDisplayMath()
+        this.isMathCharTrivial = true
+        return
+      } else if (
+        !isBeginEnvironment && (environmentName == "tcolorbox") && isMathMode(this.curMode)
+      ) {
+        addMarkup(command)
+        popMode()
+        interpretAs = generateDummy()
+      } else if (MATH_ENVIRONMENTS.contains(environmentName)) {
         addMarkup(command)
 
         if (isBeginEnvironment) {
@@ -433,6 +464,10 @@ class LatexAnnotatedTextBuilder(
     } else if ((command == "\\notag") || (command == "\\qed")) {
       this.preserveDummyLast = true
       addMarkup(command)
+    } else if ((command == "\\label") && isMathMode(this.curMode)) {
+      // Keeps the punctuation before it, as in `f = 1.\label{eq:f}`.
+      this.preserveDummyLast = true
+      addMarkup(command + matchFromPositionAsString(ARGUMENT_REGEX, this.pos + command.length))
     } else if (
       (command == "\\part") ||
       (command == "\\chapter") ||
@@ -464,6 +499,26 @@ class LatexAnnotatedTextBuilder(
         this.modeStack.addLast(Mode.Heading)
         addMarkup("{")
       }
+    } else if (
+      (command == "\\text") &&
+      isMathMode(this.curMode) &&
+      matchFromPosition(PUNCTUATION_TEXT_REGEX) != null
+    ) {
+      // `\text{.}` at the end of a displayed equation ends the sentence: the
+      // punctuation follows the formula's placeholder, as a `.` in math does.
+      val punctuationText: MatchResult? = matchFromPosition(PUNCTUATION_TEXT_REGEX)
+      addMarkup(punctuationText?.value)
+      this.dummyLastPunctuation = punctuationText?.groupValues?.get(1) ?: ""
+    } else if ((command == "\\text") && isMathMode(this.curMode) && !this.labelCollector.isOpen) {
+      // The formula stays one placeholder; the text is checked as a label.
+      this.lastSpaceBeforeLabel = this.lastSpace
+      this.lastPunctuationBeforeLabel = this.lastPunctuation
+      this.dummyLastPunctuationBeforeLabel = this.dummyLastPunctuation
+      this.mathVowelStateBeforeLabel = this.mathVowelState
+      addMarkup("$command{")
+      this.modeStack.addLast(Mode.InlineText)
+      this.labelModeStackSize = this.modeStack.size
+      this.labelCollector.start(this.pos)
     } else if ((command == "\\text") || (command == "\\intertext")) {
       this.modeStack.addLast(Mode.InlineText)
       val interpretAs: String = if (isMathMode(this.curMode)) generateDummy() else ""
@@ -496,7 +551,14 @@ class LatexAnnotatedTextBuilder(
           }
 
           LatexCommandSignature.Action.Dummy -> {
-            addMarkup(match, generateDummy(matchingCommandSignature.dummyGenerator))
+            // In math, such as the siunitx unit `\meter` in
+            // `$\frac{1}{\SI{0.25}{\meter}}$`, the formula's placeholder stands
+            // for the command too.
+            if (isMathMode(this.curMode)) {
+              addMarkup(match)
+            } else {
+              addMarkup(match, generateDummy(matchingCommandSignature.dummyGenerator))
+            }
           }
         }
       } else {
@@ -575,6 +637,24 @@ class LatexAnnotatedTextBuilder(
   }
 
   private fun processClosingBrace() {
+    val endsLabel: Boolean =
+      this.labelCollector.isOpen && (this.modeStack.size == this.labelModeStackSize)
+
+    if (endsLabel) {
+      this.labelCollector.end()
+      popMode()
+      addMarkup(this.curString)
+      this.lastSpace = this.lastSpaceBeforeLabel
+      this.lastPunctuation = this.lastPunctuationBeforeLabel
+      // A space before the label, as `\,` in `$14\,\text{dpt}$`, separated the
+      // number from the label and does not follow the placeholder.
+      this.dummyLastSpace = ""
+      this.dummyLastPunctuation = this.dummyLastPunctuationBeforeLabel
+      this.mathVowelState = this.mathVowelStateBeforeLabel
+      this.isMathCharTrivial = true
+      return
+    }
+
     val interpretAs: String =
       if (
         (this.curMode == Mode.Heading) &&
@@ -976,6 +1056,9 @@ class LatexAnnotatedTextBuilder(
 
     private val COMMAND_REGEX = Regex("^\\\\(([^A-Za-z@]|([A-Za-z@]+))\\*?)")
     private val ARGUMENT_REGEX = Regex("^\\{[^}]*?}")
+    private val TCOLORBOX_MATH_OPTIONS_REGEX =
+      Regex("^\\[[^\\]]*\\bams (equation|align|gather)\\*?(?![A-Za-z])[^\\]]*]")
+    private val PUNCTUATION_TEXT_REGEX = Regex("^\\\\text\\{\\s*([.,:;])\\s*}")
     private val COMMENT_REGEX = Regex("^%.*?($|(\r?\n[ \n\r\t]*))")
     private val WHITESPACE_REGEX = Regex("^[ \n\r\t]+(%.*?($|(\r?\n[ \n\r\t]*)))?")
     private val LENGTH_IN_BRACE_REGEX = Regex("^\\{$LENGTH_REGEX_STRING}")
