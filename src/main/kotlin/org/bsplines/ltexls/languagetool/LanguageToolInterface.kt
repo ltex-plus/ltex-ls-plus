@@ -23,8 +23,9 @@ abstract class LanguageToolInterface {
   // itself (disableRules), so that they do not run: a match of a disabled rule could
   // otherwise take the place of an overlapping match of an enabled rule in LanguageTool's
   // own filtering, and then be discarded here, leaving no match at all
-  // (ltex-plus/ltex-ls-plus#229). This filter remains for the case where the language is
-  // only known after the check: ltex.language="auto" on the HTTP path.
+  // (ltex-plus/ltex-ls-plus#229). This filter remains for two cases: entries with `*`,
+  // which LanguageTool does not accept (see RuleIdPattern), and the language being only
+  // known after the check: ltex.language="auto" on the HTTP path.
   var allDisabledRules: Map<String, Set<String>> = emptyMap()
 
   // The user dictionary, per language. Multi-word entries are joined into one
@@ -66,7 +67,7 @@ abstract class LanguageToolInterface {
   ): Boolean {
     val fragmentLanguage: String = annotatedTextFragment.codeFragment.languageShortCode
     val disabledRules: Set<String> = this.allDisabledRules[fragmentLanguage] ?: emptySet()
-    return !disabledRules.contains(match.ruleId) &&
+    return !RuleIdPattern.matchesAny(disabledRules, match.ruleId) &&
       !isCoveredByDictionary(annotatedTextFragment, match, fragmentLanguage)
   }
 
