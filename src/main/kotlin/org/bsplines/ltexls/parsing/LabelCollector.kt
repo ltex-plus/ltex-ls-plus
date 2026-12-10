@@ -8,11 +8,13 @@
 
 package org.bsplines.ltexls.parsing
 
+import org.bsplines.ltexls.parsing.latex.LatexAnnotatedTextBuilder
+import org.bsplines.ltexls.settings.Settings
 import org.languagetool.markup.AnnotatedText
 import org.languagetool.markup.AnnotatedTextBuilder
 
 // Collects the labels of a CodeAnnotatedTextBuilder: text inside formulas, such
-// as `max` in `$v_\\text{max}$`. Between start and end, the builder adds its text
+// as `max` in `$v_\text{max}$`. Between start and end, the builder adds its text
 // and markup to `builder`.
 class LabelCollector {
   private val labelList = mutableListOf<AnnotatedTextFragment.Label>()
@@ -31,6 +33,31 @@ class LabelCollector {
   fun start(sourcePos: Int) {
     this.builder = TextJoiningBuilder()
     this.fromPos = sourcePos
+  }
+
+  // Collects the labels of LaTeX math that a builder replaces as a whole, such
+  // as `$v_\text{max}$` in Markdown or Org, whose source starts at sourcePos.
+  // Math in a label, as in `\text{for all $x$}`, is numbered from dummyCounter
+  // on. Returns how many numbers that used.
+  fun addLatexMath(
+    mathCode: String,
+    sourcePos: Int,
+    settings: Settings,
+    dummyCounter: Int,
+  ): Int {
+    val latexBuilder = LatexAnnotatedTextBuilder("latex")
+    latexBuilder.setSettings(settings)
+    latexBuilder.dummyCounter = dummyCounter
+    latexBuilder.addCode(mathCode).build()
+    var usedNumbers = 0
+
+    for (label: AnnotatedTextFragment.Label in latexBuilder.labels) {
+      this.labelList.add(label.shifted(sourcePos))
+      usedNumbers +=
+        DummyGenerator.NUMBERED_DUMMY_REGEX.findAll(label.annotatedText.plainText).count()
+    }
+
+    return usedNumbers
   }
 
   // Closes the label. A label with no plain text other than whitespace is dropped.

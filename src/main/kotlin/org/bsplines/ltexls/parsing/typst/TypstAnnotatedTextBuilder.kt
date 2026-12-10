@@ -10,6 +10,7 @@ package org.bsplines.ltexls.parsing.typst
 
 import org.bsplines.ltexls.parsing.CharacterBasedCodeAnnotatedHeadingParser
 import org.bsplines.ltexls.parsing.CharacterBasedCodeAnnotatedTextBuilder
+import org.bsplines.ltexls.parsing.LabelCollector
 
 open class TypstAnnotatedTextBuilder(
   codeLanguageId: String,
@@ -20,8 +21,16 @@ open class TypstAnnotatedTextBuilder(
 
   private var lastAbbreviationPlaceholder = ""
 
+  // For the strings in math, which TypstModeHandler collects as labels.
+  val mathLabels: LabelCollector
+    get() = this.labelCollector
+  val sourcePosition: Int
+    get() = this.pos
+
   override fun processCharacter() {
-    addMarkup(NO_TEXT_INLINE_MATH_REGEX, "", true)
+    // Only an opening `$`: at a closing one, the pattern would match the text up
+    // to the next formula.
+    if (!modeHandler.isInMath) addMarkup(NO_TEXT_INLINE_MATH_REGEX, "", true)
     addMarkup(EMPTY_CONTENT_BLOCK)
     modeHandler.processMathBlock()
     processEscapeCharacter()

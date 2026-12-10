@@ -140,6 +140,18 @@ class MarkdownAnnotatedTextBuilder(
     this.pos = newPos
   }
 
+  // The text in `\text{...}` of a formula is checked as a label.
+  private fun addLatexMathLabels(node: Node) {
+    addMarkup(node.startOffset + shadowOffset)
+    this.dummyCounter +=
+      this.labelCollector.addLatexMath(
+        this.code.substring(this.pos, node.endOffset + shadowOffset),
+        this.sourcePos,
+        this.settings,
+        this.dummyCounter,
+      )
+  }
+
   private fun addText(newPos: Int) {
     if (newPos > pos) {
       super.addText(this.code.substring(this.pos, newPos))
@@ -267,6 +279,7 @@ class MarkdownAnnotatedTextBuilder(
     if (isInIgnoredNodeType()) {
       addMarkup(node.endOffset + shadowOffset)
     } else if (isDummyNodeType(nodeType)) {
+      if (nodeType in LATEX_MATH_NODE_TYPES) addLatexMathLabels(node)
       addMarkup(node, generateDummy())
     } else if (nodeType == "Text") {
       addMarkup(node.startOffset + shadowOffset)
@@ -274,6 +287,8 @@ class MarkdownAnnotatedTextBuilder(
     } else if (nodeType == "HtmlEntity") {
       addMarkup(node, Escaping.unescapeHtml(node.chars))
     } else {
+      if (nodeType in LATEX_MATH_NODE_TYPES) addLatexMathLabels(node)
+
       if (nodeType == "Paragraph") {
         addMarkup(node.startOffset + shadowOffset)
       } else if (nodeType == "FencedCodeBlock") {
@@ -361,6 +376,10 @@ class MarkdownAnnotatedTextBuilder(
   }
 
   companion object {
+    // Math nodes whose source is LaTeX.
+    private val LATEX_MATH_NODE_TYPES: Set<String> =
+      setOf("LtexMarkdownInlineMath", "LtexMarkdownDisplayMath")
+
     // Matches Emacs-style quoted identifiers: a backtick, an identifier-like
     // body (no whitespace, no backticks, no apostrophes), and a closing
     // straight apostrophe. The body group is captured so the rewrite can
