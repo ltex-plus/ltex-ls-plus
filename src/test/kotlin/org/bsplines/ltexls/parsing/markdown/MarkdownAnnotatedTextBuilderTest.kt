@@ -8,9 +8,11 @@
 
 package org.bsplines.ltexls.parsing.markdown
 
+import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
 import org.bsplines.ltexls.settings.Settings
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown") {
   @Test
@@ -169,6 +171,36 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
 
       """.trimIndent(),
       "\n\n\n\nHeading\nTest sentence\n",
+    )
+  }
+
+  // The text in `\text{...}` of a formula, inline or displayed, is a label.
+  @Test
+  fun testMathTextIsLabel() {
+    val code =
+      "The speed \$v_\\text{max}\$ is high.\n\n" +
+        "\$\$\nf = 1 \\quad \\text{for all \$x\$}\n\$\$\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("markdown")
+    builder.setSettings(Settings())
+    assertEquals("The speed Dummy0 is high.\n\n\n\n\n", builder.addCode(code).build().plainText)
+    assertEquals(
+      listOf("max", "for all \$x\$"),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+    assertEquals(listOf("max", "for all Ina1"), builder.labels.map { it.annotatedText.plainText })
+  }
+
+  // A placeholder in a label gets a number that no other placeholder has: the
+  // formulas after it continue after the highest number in a label.
+  @Test
+  fun testPlaceholdersInLabelsAreNumberedOnce() {
+    val code = "Use \$v_\\text{for all \\(x\\) and \\(z\\)}\$ and \$y\$ here.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("markdown")
+    builder.setSettings(Settings())
+    assertEquals("Use Dummy2 and Dummy3 here.\n", builder.addCode(code).build().plainText)
+    assertEquals(
+      listOf("for all Ina0 and Dummy1"),
+      builder.labels.map { it.annotatedText.plainText },
     )
   }
 
