@@ -314,6 +314,20 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
     )
   }
 
+  // A siunitx quantity, number or unit is one placeholder: siunitx prints the
+  // number in the document's format, so the number as typed is not checked.
+  @Test
+  fun testSiunitx() {
+    assertPlainText(
+      "Ein Spieler von \\SI{1.8}{\\meter} steht \\qty[mode=text]{50}{\\metre} entfernt.\n",
+      "Ein Spieler von Dummy0 steht Dummy1 entfernt. ",
+    )
+    assertPlainText(
+      "Pixel von einigen \\si{\\micro\\meter}, also \\num{3.14} oder \\unit{\\kg}.\n",
+      "Pixel von einigen Dummy0, also Dummy1 oder Dummy2. ",
+    )
+  }
+
   // Text in a formula is a label, checked after the text, and the formula is
   // one placeholder.
   @Test
