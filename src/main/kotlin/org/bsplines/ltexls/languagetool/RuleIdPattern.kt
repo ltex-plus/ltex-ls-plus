@@ -10,10 +10,11 @@ package org.bsplines.ltexls.languagetool
 
 import java.util.concurrent.ConcurrentHashMap
 
-// Matches rule IDs against entries of ltex.disabledRules. An entry is a rule
-// ID, in which `*` stands for any run of characters: `QB_NEW_*` matches every
-// rule whose ID starts with `QB_NEW_`, and `QB_NEW_*_PUNCTUATION_*` every one
-// with `_PUNCTUATION_` after that. Rule IDs consist of letters, digits and `_`, so `*` is never part of one.
+// Matches rule IDs against entries of ltex.disabledRules and
+// ltex.labels.disabledRules. An entry is a rule ID, in which `*` stands for any
+// run of characters: `QB_NEW_*` matches every rule whose ID starts with
+// `QB_NEW_`, and `QB_NEW_*_PUNCTUATION_*` every one with `_PUNCTUATION_` after
+// that. Rule IDs consist of letters, digits and `_`, so `*` is never part of one.
 object RuleIdPattern {
   private val regexes = ConcurrentHashMap<String, Regex>()
 

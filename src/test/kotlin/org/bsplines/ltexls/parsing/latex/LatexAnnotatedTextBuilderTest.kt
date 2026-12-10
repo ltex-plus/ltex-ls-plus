@@ -9,6 +9,7 @@
 package org.bsplines.ltexls.parsing.latex
 
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
+import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
 import org.bsplines.ltexls.settings.Settings
 import org.languagetool.markup.AnnotatedText
@@ -313,6 +314,54 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
     )
   }
 
+  // Text in a formula is a label, checked after the text, and the formula is
+  // one placeholder.
+  @Test
+  fun testTextInMathIsLabel() {
+    val code = "Es gilt \$\\theta_\\text{mittags} = 18^\\circ\$, wobei \$\\text{f\\\"ur \$x\$}\$.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("latex")
+    builder.setSettings(Settings(_languageShortCode = "de-DE"))
+    val annotatedText: AnnotatedText = builder.addCode(code).build()
+    assertEquals("Es gilt Dummy0, wobei Dummy2. ", annotatedText.plainText)
+
+    val labels: List<AnnotatedTextFragment.Label> = builder.labels
+    assertEquals(
+      listOf("mittags", "f\\\"ur \$x\$"),
+      labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+    assertEquals(listOf("mittags", "für Ina1"), labels.map { it.annotatedText.plainText })
+
+    // A command replaced by a placeholder in text, such as `\meter`, adds none in math.
+    assertPlainText(
+      "Es gilt \$f = \\SI{0.25}{\\meter} - \\SI{1.25}{\\meter}\$ hier.\n",
+      "Es gilt Ina0 hier. ",
+    )
+
+    // The space `\,` before a unit does not follow the placeholder.
+    assertPlainText("Das sind etwa \$14\\,\\text{dpt}\$. Mit\n", "Das sind etwa Dummy0. Mit ")
+
+    // A tcolorbox with an `ams equation` option is a displayed equation.
+    assertPlainText(
+      "Es gilt\n\\begin{tcolorbox}[ams equation, BoxedEquation]\n" +
+        "V = \\frac{s_0}{f}\\,\\text{.}\n\\end{tcolorbox}\nMan kann.\n",
+      "Es gilt Dummy0. Man kann. ",
+    )
+    assertPlainText(
+      "Eine \\begin{tcolorbox}[colback=red]\nBox.\n\\end{tcolorbox}\n",
+      "Eine Box. ",
+    )
+
+    // Punctuation alone in `\text` ends the sentence after the placeholder.
+    assertPlainText(
+      "Es gilt\n\\begin{equation}\n  B = f\\,\\alpha\\text{.}\n\\end{equation}\nDann.\n",
+      "Es gilt Dummy0. Dann. ",
+    )
+    assertPlainText(
+      "Es gilt\n\\begin{equation}\n  B = f\\text{.}\n  \\label{eq:b}\n\\end{equation}\nDann.\n",
+      "Es gilt Dummy0. Dann. ",
+    )
+  }
+
   @Test
   @Suppress("LongMethod")
   fun testMathMode() {
@@ -328,7 +377,7 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       Now we argue.
 
       """.trimIndent(),
-      "Recall that Dummy0 if Dummy1, Dummy2 otherwise. Now we argue. ",
+      "Recall that Dummy1 Now we argue. ",
     )
     assertPlainText("This equals \$a^{b}$.\n", "This equals Ina0. ")
     assertPlainText(
@@ -372,7 +421,7 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       This is a sentence.
 
       """.trimIndent(),
-      "This is an equation: Dummy0, which proves the theorem. This is a sentence. ",
+      "This is an equation: Dummy0, This is a sentence. ",
     )
     assertPlainText(
       """
@@ -382,7 +431,7 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       \end{equation*}
 
       """.trimIndent(),
-      "This is a test: Dummy0,\u00a0and Dummy1. ",
+      "This is a test: Dummy0. ",
     )
     assertPlainText(
       """
@@ -485,17 +534,6 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       """.trimIndent(),
       29,
       31,
-    )
-    assertOriginalTextPositions(
-      """
-      This is a test:
-      \begin{equation*}
-        a \text{,~and} b.
-      \end{equation*}
-
-      """.trimIndent(),
-      22,
-      24,
     )
     assertOriginalTextPositions(
       """

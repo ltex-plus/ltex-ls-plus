@@ -64,6 +64,14 @@ abstract class CodeAnnotatedTextBuilder(
   val additionalDictionary: Set<String>
     get() = this.additionalDictionaryEntries
 
+  // Text inside formulas (see AnnotatedTextFragment.labels). While a label is
+  // open, the text and markup a subclass adds go to the label, and their source
+  // is added to the formula's markup. Read labels after build().
+  protected val labelCollector = LabelCollector()
+
+  val labels: List<AnnotatedTextFragment.Label>
+    get() = this.labelCollector.labels
+
   // Finalized parts awaiting emission into LanguageTool's AnnotatedTextBuilder.
   // Emission is deferred to build() so the dictionary masker can match entries
   // over the *assembled* plain text — a phrase wrapped over a Markdown soft
@@ -109,7 +117,12 @@ abstract class CodeAnnotatedTextBuilder(
   }
 
   override fun addText(text: String?): CodeAnnotatedTextBuilder {
-    if (text?.isNotEmpty() == true) {
+    val labelBuilder: AnnotatedTextBuilder? = this.labelCollector.builder
+
+    if ((labelBuilder != null) && (text?.isNotEmpty() == true)) {
+      labelBuilder.addText(text)
+      appendMarkup(text, "")
+    } else if (text?.isNotEmpty() == true) {
       if (curType == TextPart.Type.MARKUP) {
         finalizeCurrentPart()
       }
@@ -122,11 +135,8 @@ abstract class CodeAnnotatedTextBuilder(
 
   override fun addMarkup(markup: String?): CodeAnnotatedTextBuilder {
     if (markup?.isNotEmpty() == true) {
-      if (curType == TextPart.Type.TEXT) {
-        finalizeCurrentPart()
-      }
-      curType = TextPart.Type.MARKUP
-      curMarkup.append(markup)
+      this.labelCollector.builder?.addMarkup(markup)
+      appendMarkup(markup, "")
     }
 
     return this
@@ -136,18 +146,31 @@ abstract class CodeAnnotatedTextBuilder(
     markup: String?,
     interpretAs: String?,
   ): CodeAnnotatedTextBuilder {
-    if (interpretAs?.isNotEmpty() == true) {
-      if (curType == TextPart.Type.TEXT) {
-        finalizeCurrentPart()
-      }
-      curType = TextPart.Type.MARKUP
-      curMarkup.append(markup ?: "")
-      curInterpretAs.append(interpretAs)
+    val labelBuilder: AnnotatedTextBuilder? = this.labelCollector.builder
+
+    if ((labelBuilder != null) && (interpretAs?.isNotEmpty() == true)) {
+      labelBuilder.addMarkup(markup ?: "", interpretAs)
+      appendMarkup(markup ?: "", "")
+    } else if (interpretAs?.isNotEmpty() == true) {
+      appendMarkup(markup ?: "", interpretAs)
     } else {
       addMarkup(markup)
     }
 
     return this
+  }
+
+  private fun appendMarkup(
+    markup: String,
+    interpretAs: String,
+  ) {
+    if (markup.isEmpty() && interpretAs.isEmpty()) return
+    if (curType == TextPart.Type.TEXT) {
+      finalizeCurrentPart()
+    }
+    curType = TextPart.Type.MARKUP
+    curMarkup.append(markup)
+    curInterpretAs.append(interpretAs)
   }
 
   // Join each multi-word dictionary occurrence into a single token before the

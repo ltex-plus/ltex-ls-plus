@@ -13,6 +13,7 @@ import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableException
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
+import org.bsplines.ltexls.languagetool.RuleIdPattern
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.AnnotatedTextSlicer
 import org.bsplines.ltexls.parsing.CacheStats
@@ -159,6 +160,7 @@ class DocumentChecker(
       codeFragment,
       document,
       builder.additionalDictionary,
+      builder.labels,
     )
   }
 
@@ -232,12 +234,25 @@ class DocumentChecker(
       languageToolInterface.enableEasterEgg()
     }
 
-    logTextToBeChecked(annotatedTextFragment.annotatedText, settings)
+    // The labels (text inside formulas) are checked in the same request,
+    // appended after the text; their matches are mapped back to the formulas.
+    val checkedFragment: AnnotatedTextFragment = annotatedTextFragment.withLabelsAppended()
+    logTextToBeChecked(checkedFragment.annotatedText, settings)
 
     val beforeCheckingInstant: Instant = Instant.now()
     val matches: ArrayList<LanguageToolRuleMatch> =
       try {
-        ArrayList(checkWithBackend(languageToolInterface, annotatedTextFragment, settings))
+        checkWithBackend(languageToolInterface, checkedFragment, settings).mapNotNullTo(
+          ArrayList(),
+        ) { match: LanguageToolRuleMatch ->
+          if (isDisabledInLabel(match, annotatedTextFragment, settings)) {
+            null
+          } else {
+            annotatedTextFragment.mapAppendedRange(match.fromPos, match.toPos)?.let {
+              match.copy(fromPos = it.first, toPos = it.second)
+            }
+          }
+        }
       } catch (e: RuntimeException) {
         Tools.rethrowCancellationException(e)
         Logging.LOGGER.severe(I18n.format("languageToolFailed", e))
@@ -263,6 +278,20 @@ class DocumentChecker(
     removeIgnoredMatches(matches, annotatedTextFragment)
 
     return matches
+  }
+
+  // Whether ltex.labels.disabledRules drops a match: it lies in a label, and its
+  // rule is listed there. Spelling is always checked in labels, except for the
+  // rules that ask for a capital or a small letter.
+  private fun isDisabledInLabel(
+    match: LanguageToolRuleMatch,
+    annotatedTextFragment: AnnotatedTextFragment,
+    settings: Settings,
+  ): Boolean {
+    val isSpelling: Boolean = match.isUnknownWordRule() && !match.isCapitalizationRule()
+    return annotatedTextFragment.isInAppendedLabels(match.fromPos) &&
+      !isSpelling &&
+      RuleIdPattern.matchesAny(settings.labelsDisabledRules, match.ruleId)
   }
 
   // Resolves ltex.language="auto" with the bundled detector, writes the result to
@@ -592,7 +621,14 @@ class DocumentChecker(
   ) {
     val codeFragment: CodeFragment = paragraph.codeFragment
     codeFragment.languageShortCode = cached.detectedLanguageShortCode
-    annotatedTextFragments.add(AnnotatedTextFragment(cached.annotatedText, codeFragment, document))
+    annotatedTextFragments.add(
+      AnnotatedTextFragment(
+        cached.annotatedText,
+        codeFragment,
+        document,
+        labels = paragraph.labels,
+      ),
+    )
     matches.addAll(shiftMatchesToAbsolute(cached.relativeMatches, codeFragment, null))
   }
 
@@ -698,7 +734,21 @@ class DocumentChecker(
       mergedCodeFragment,
       document,
       run.flatMapTo(mutableSetOf()) { it.additionalDictionary },
+      mergeLabels(run),
     )
+  }
+
+  // The labels of a run of paragraphs, with positions relative to the run.
+  private fun mergeLabels(run: List<AnnotatedTextFragment>): List<AnnotatedTextFragment.Label> {
+    val labels = ArrayList<AnnotatedTextFragment.Label>()
+    var sourceOffset = 0
+
+    for (paragraph: AnnotatedTextFragment in run) {
+      paragraph.labels.mapTo(labels) { it.shifted(sourceOffset) }
+      sourceOffset += sourceLength(paragraph.annotatedText)
+    }
+
+    return labels
   }
 
   private fun cacheParagraph(
@@ -783,11 +833,15 @@ class DocumentChecker(
           region.settings,
           region.languageShortCode,
         )
+      val sliceEnd: Int = slice.sourceFromPos + paragraphSourceLength
       AnnotatedTextFragment(
         slice.annotatedText,
         paragraphCodeFragment,
         document,
         regionFragment.additionalDictionary,
+        regionFragment.labels
+          .filter { (it.fromPos >= slice.sourceFromPos) && (it.fromPos < sliceEnd) }
+          .map { it.shifted(-slice.sourceFromPos) },
       )
     }
   }

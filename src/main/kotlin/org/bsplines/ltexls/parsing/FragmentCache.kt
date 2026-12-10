@@ -165,6 +165,10 @@ class FragmentCache(
       builder.append("disabledRules=").append(settings.disabledRules.sorted()).append('\n')
       builder.append("enabledRules=").append(settings.enabledRules.sorted()).append('\n')
       builder
+        .append("labelsDisabledRules=")
+        .append(settings.labelsDisabledRules.sorted())
+        .append('\n')
+      builder
         .append("hiddenFalsePositives=")
         .append(
           settings.hiddenFalsePositives
