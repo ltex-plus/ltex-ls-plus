@@ -8,9 +8,11 @@
 
 package org.bsplines.ltexls.parsing.org
 
+import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
 import org.bsplines.ltexls.settings.Settings
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @Suppress("LargeClass")
@@ -656,6 +658,24 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     assertPlainText(
       "This is a test: \\entityone, \\entitytwo{}.\n",
       "This is a test: Dummy0, Dummy1.\n",
+    )
+  }
+
+  // The text in `\text{...}` of a LaTeX fragment or environment is a label.
+  @Test
+  fun testLatexTextIsLabel() {
+    val code =
+      "The speed \$v_\\text{max}\$ and \\(w_\\text{min}\\) are high.\n\n" +
+        "\\begin{equation}\nf = 1 \\quad \\text{for all}\n\\end{equation}\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("org")
+    builder.setSettings(Settings())
+    assertEquals(
+      "The speed Dummy0 and Dummy1 are high.\n\n\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf("max", "min", "for all"),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
     )
   }
 

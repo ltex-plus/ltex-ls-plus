@@ -8,11 +8,13 @@
 
 package org.bsplines.ltexls.parsing
 
+import org.bsplines.ltexls.parsing.latex.LatexAnnotatedTextBuilder
+import org.bsplines.ltexls.settings.Settings
 import org.languagetool.markup.AnnotatedText
 import org.languagetool.markup.AnnotatedTextBuilder
 
 // Collects the labels of a CodeAnnotatedTextBuilder: text inside formulas, such
-// as `max` in `$v_\\text{max}$`. Between start and end, the builder adds its text
+// as `max` in `$v_\text{max}$`. Between start and end, the builder adds its text
 // and markup to `builder`.
 class LabelCollector {
   private val labelList = mutableListOf<AnnotatedTextFragment.Label>()
@@ -31,6 +33,38 @@ class LabelCollector {
   fun start(sourcePos: Int) {
     this.builder = TextJoiningBuilder()
     this.fromPos = sourcePos
+  }
+
+  // Collects the labels of LaTeX math that a builder replaces as a whole, such
+  // as `$v_\text{max}$` in Markdown or Org, whose source starts at sourcePos. A
+  // LaTeX builder converts the math, numbering its placeholders from
+  // dummyCounter on. Returns the counter to continue with: after the highest
+  // number in a label, such as that of `\(x\)` in `\text{for all \(x\)}`, so
+  // that no other placeholder gets it. The number the LaTeX builder gave the
+  // formula itself is not kept: the calling builder replaces the formula with
+  // its own placeholder.
+  fun addLatexMath(
+    mathCode: String,
+    sourcePos: Int,
+    settings: Settings,
+    dummyCounter: Int,
+  ): Int {
+    val latexBuilder = LatexAnnotatedTextBuilder("latex")
+    latexBuilder.setSettings(settings)
+    latexBuilder.dummyCounter = dummyCounter
+    latexBuilder.addCode(mathCode).build()
+    var nextCounter: Int = dummyCounter
+
+    for (label: AnnotatedTextFragment.Label in latexBuilder.labels) {
+      this.labelList.add(label.shifted(sourcePos))
+
+      for (word: String in label.placeholders.flatMap { it.words }) {
+        val number: Int = TRAILING_NUMBER_REGEX.find(word)?.value?.toInt() ?: continue
+        nextCounter = maxOf(nextCounter, number + 1)
+      }
+    }
+
+    return nextCounter
   }
 
   // Closes the label. A label with no plain text other than whitespace is dropped.
@@ -80,5 +114,9 @@ class LabelCollector {
         this.pendingText.setLength(0)
       }
     }
+  }
+
+  companion object {
+    private val TRAILING_NUMBER_REGEX = Regex("[0-9]+$")
   }
 }

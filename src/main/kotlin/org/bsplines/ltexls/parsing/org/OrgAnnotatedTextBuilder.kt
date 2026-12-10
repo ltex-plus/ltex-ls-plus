@@ -229,6 +229,18 @@ class OrgAnnotatedTextBuilder(
     return elementFound
   }
 
+  // A LaTeX fragment, such as `$v_\text{max}$`, is one placeholder; the text in
+  // its `\text{...}` is checked as a label.
+  private fun addLatexFragment(fragment: String) {
+    addLatexMathLabels(fragment)
+    addMarkup(fragment, generateDummy())
+  }
+
+  private fun addLatexMathLabels(mathCode: String) {
+    this.dummyCounter =
+      this.labelCollector.addLatexMath(mathCode, this.sourcePos, this.settings, this.dummyCounter)
+  }
+
   // Org treats an opening line as a block, drawer or environment only if its closing line
   // follows before the next headline and inside the enclosing element. Otherwise the opening
   // line is an ordinary line, and the lines after it are parsed as usual.
@@ -245,8 +257,13 @@ class OrgAnnotatedTextBuilder(
       addMarkup(openingLine)
     } else if (closingLineStart == lineStart) {
       // A LaTeX environment that closes on its opening line.
-      addMarkup(this.code.substring(this.pos, findLineEnd(this.pos)))
+      val environment: String = this.code.substring(this.pos, findLineEnd(this.pos))
+      if (elementType == ElementType.LatexEnvironment) addLatexMathLabels(environment)
+      addMarkup(environment)
     } else {
+      if (elementType == ElementType.LatexEnvironment) {
+        addLatexMathLabels(this.code.substring(this.pos, findLineEnd(closingLineStart)))
+      }
       this.elementTypeStack.addLast(elementType)
       this.closingLineStartStack.addLast(closingLineStart)
       addMarkup(openingLine)
@@ -398,13 +415,13 @@ class OrgAnnotatedTextBuilder(
       popObjectType()
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX1)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX2)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX3)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (findDollarLatexFragmentEnd()?.also { latexFragmentEnd = it } != null) {
-      addMarkup(this.code.substring(this.pos, latexFragmentEnd), generateDummy())
+      addLatexFragment(this.code.substring(this.pos, latexFragmentEnd))
     } else if (matchFromPosition(EXPORT_SNIPPET_REGEX)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(FOOTNOTE_REFERENCE_REGEX1)?.also { matchResult = it } != null) {
