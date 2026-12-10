@@ -135,7 +135,13 @@ data class LanguageToolRuleMatch(
       }
 
       messageBuilder.append(languageToolMessage)
-      val message = messageBuilder.toString().replace(TWO_OR_MORE_SPACES_REGEX, " ").trim()
+      val placeholders: List<AnnotatedTextFragment.Placeholder> =
+        annotatedTextFragment.placeholders
+      val message =
+        PlaceholderRestorer
+          .restore(messageBuilder.toString(), placeholders)
+          .replace(TWO_OR_MORE_SPACES_REGEX, " ")
+          .trim()
 
       return LanguageToolRuleMatch(
         ruleId,
@@ -143,7 +149,12 @@ data class LanguageToolRuleMatch(
         fromPos,
         clampedToPos,
         message,
-        suggestedReplacements,
+        PlaceholderRestorer.restoreInReplacements(
+          suggestedReplacements,
+          placeholders,
+          fromPos,
+          clampedToPos,
+        ),
         type,
         annotatedTextFragment.codeFragment.languageShortCode,
       )

@@ -75,6 +75,11 @@ class DummyGenerator private constructor(
     // LanguageTool checks instead, DocumentChecker converts the text without it.
     const val PREMIUM_GERMAN_DUMMY_WORD = "KiloTango"
 
+    // Matches every placeholder that carries a number, in all languages.
+    const val NUMBERED_DUMMY_REGEX_STRING =
+      "(?:Dummy|Ina|KiloTango|Jimmy-|Dummy-|Maniquí-|Maniquíes-|Atrapa-|Dummy\\+|Dummy's\\+)[0-9]+"
+    val NUMBERED_DUMMY_REGEX = Regex(NUMBERED_DUMMY_REGEX_STRING)
+
     private val INSTANCE = DummyGenerator()
     private val INSTANCE_PLURAL = DummyGenerator(plural = true)
     private val INSTANCE_VOWEL = DummyGenerator(vowel = true)
