@@ -25,6 +25,28 @@ import kotlin.test.assertTrue
 
 class LanguageToolRuleMatchTest {
   @Test
+  fun testIsCapitalizationRule() {
+    for (ruleId: String in listOf(
+      "QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_LOWERCASE",
+      "QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_UPPERCASE",
+      "QB_NEW_EN_CAPITALIZE_ERROR_IDS_6",
+      "QB_NEW_EN_DECAPITALIZE_ERROR_IDS_6",
+    )) {
+      assertTrue(LanguageToolRuleMatch.isCapitalizationRule(ruleId), ruleId)
+    }
+
+    for (ruleId: String? in listOf(
+      "QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_SPELLING",
+      "QB_NEW_EN_ORTHOGRAPHY_ERROR_IDS_1",
+      "MORFOLOGIK_RULE_EN_US",
+      "UPPERCASE_SENTENCE_START",
+      null,
+    )) {
+      assertFalse(LanguageToolRuleMatch.isCapitalizationRule(ruleId), ruleId.toString())
+    }
+  }
+
+  @Test
   fun testIsUnknownWordRuleLegacyPrefixes() {
     // MORFOLOGIK_ / HUNSPELL_ prefixes — produced by LanguageTool's local Java
     // engine and anonymous HTTP tier across all Morfologik-backed languages.
@@ -292,15 +314,83 @@ class LanguageToolRuleMatchTest {
     code: String,
     settings: Settings,
   ): AnnotatedTextFragment {
-    val annotatedText: AnnotatedText =
-      CodeAnnotatedTextBuilder
-        .create("latex")
-        .apply { setSettings(settings) }
-        .addCode(code)
-        .build()
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("latex")
+    builder.setSettings(settings)
+    val annotatedText: AnnotatedText = builder.addCode(code).build()
     val document =
       LtexTextDocumentItem(LtexLanguageServer(), "untitled:test.tex", "latex", 1, code)
-    return AnnotatedTextFragment(annotatedText, CodeFragment("latex", code, 0, settings), document)
+    return AnnotatedTextFragment(
+      annotatedText,
+      CodeFragment("latex", code, 0, settings),
+      document,
+      labels = builder.labels,
+    )
+  }
+
+  // Positions in the labels appended to the text map back into their formulas.
+  @Test
+  fun testAppendedLabelPositionsMapToFormulas() {
+    val code = "Es gilt \$v_\\text{min} = 1\$ und \$w_\\text{max}\$.\n"
+    val fragment: AnnotatedTextFragment =
+      buildLatexFragment(code, Settings(_languageShortCode = "de-DE"))
+    val appended: AnnotatedText = fragment.withLabelsAppended().annotatedText
+    // A label that does not end with punctuation gets a period, which has no
+    // source: the positions below are those of the source.
+    assertEquals("Es gilt Dummy0 und Dummy1. \n\nmin.\n\nmax.", appended.plainText)
+
+    val textEnd: Int = code.length
+    val minStart: Int = textEnd + 2
+    val maxStart: Int = minStart + "min".length + 2
+
+    assertEquals(Pair(3, 7), fragment.mapAppendedRange(3, 7))
+    val minPos: Int = code.indexOf("min")
+    val maxPos: Int = code.indexOf("max")
+    assertEquals(Pair(minPos, minPos + 3), fragment.mapAppendedRange(minStart, minStart + 3))
+    assertEquals(
+      Pair(maxPos + 1, maxPos + 2),
+      fragment.mapAppendedRange(maxStart + 1, maxStart + 2),
+    )
+    // From the text into the labels: cut at the end of the text.
+    assertEquals(Pair(textEnd - 2, textEnd), fragment.mapAppendedRange(textEnd - 2, minStart + 1))
+    // Across a separator, and the empty range Premium uses for a period after a label.
+    assertEquals(null, fragment.mapAppendedRange(minStart + 1, maxStart + 1))
+    assertEquals(null, fragment.mapAppendedRange(minStart + 3, minStart + 3))
+
+    // A label that ends with punctuation gets no period.
+    val commaCode = "Es gilt \$b \\text{wenn n\u00f6tig,}\$ hier.\n"
+    assertEquals(
+      "Es gilt Dummy0 hier. \n\nwenn n\u00f6tig,",
+      buildLatexFragment(commaCode, Settings(_languageShortCode = "de-DE"))
+        .withLabelsAppended()
+        .annotatedText.plainText,
+    )
+  }
+
+  @Test
+  fun testPremiumMatchInLabelKeepsWholeWord() {
+    val code = "Es gilt \$d_\\text{an exampple}\$.\n"
+    val fragment: AnnotatedTextFragment =
+      buildLatexFragment(code, Settings(_languageShortCode = "de-DE"))
+    // The label's text is one TEXT part, as the prose is.
+    assertEquals(
+      listOf(listOf("an exampple")),
+      fragment.labels.map { label -> label.annotatedText.parts.map { it.part } },
+    )
+
+    val checkedFragment: AnnotatedTextFragment = fragment.withLabelsAppended()
+    val wordStart: Int = code.length + "\n\nan ".length
+    val match: LanguageToolRuleMatch =
+      LanguageToolRuleMatch.fromLanguageTool(
+        "QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_SPELLING",
+        null,
+        wordStart,
+        wordStart + "exampple".length,
+        "Korrigiere das Wort",
+        listOf("example"),
+        RuleMatch.Type.Hint,
+        checkedFragment,
+      )
+    assertEquals(wordStart + "exampple".length, match.toPos)
   }
 
   private fun matchFragment(

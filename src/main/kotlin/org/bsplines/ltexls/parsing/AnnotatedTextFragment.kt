@@ -12,6 +12,7 @@ import org.bsplines.ltexls.server.LtexTextDocumentItem
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import org.languagetool.markup.AnnotatedText
+import org.languagetool.markup.AnnotatedTextBuilder
 import org.languagetool.markup.TextPart
 
 class AnnotatedTextFragment(
@@ -24,6 +25,10 @@ class AnnotatedTextFragment(
   // rather than a set of offsets: it survives the paragraph slicing and merging
   // that would invalidate stored positions.
   val additionalDictionary: Set<String> = emptySet(),
+  // Text inside formulas, such as `max` in `$v_\\text{max}$`, in document order.
+  // The formula reaches LanguageTool as one placeholder, and its labels are
+  // checked as paragraphs appended after the text; see withLabelsAppended.
+  val labels: List<Label> = emptyList(),
 ) {
   private var plainText: String? = null
 
@@ -51,6 +56,16 @@ class AnnotatedTextFragment(
     fromPos: Int,
     toPos: Int,
   ): String {
+    for (label: Label in this.labels) {
+      if ((fromPos >= label.fromPos) && (toPos <= label.toPos)) {
+        val labelText: AnnotatedText = label.annotatedText
+        return labelText.plainText.substring(
+          getPlainTextPosition(labelText, fromPos - label.fromPos, false),
+          getPlainTextPosition(labelText, toPos - label.fromPos, true),
+        )
+      }
+    }
+
     val plainText: String =
       this.plainText ?: run {
         val plainText = this.annotatedText.plainText
@@ -77,6 +92,87 @@ class AnnotatedTextFragment(
     }
   }
 
+  // Returns a fragment whose text has the labels appended, each after a blank
+  // line, so one request checks both. Positions in the appended part lie past
+  // the end of this fragment's source; mapAppendedRange maps them back.
+  //
+  // A label that does not end with punctuation gets a period that exists only in
+  // the text sent to LanguageTool. Without it, LanguageTool Premium reads a label
+  // as running on into the next one across the blank line, and misses mistakes
+  // in the labels that follow.
+  fun withLabelsAppended(): AnnotatedTextFragment {
+    if (this.labels.isEmpty()) return this
+
+    val annotatedTexts: List<AnnotatedText> =
+      listOf(this.annotatedText) +
+        this.labels.flatMap { label: Label ->
+          val labelText: String = label.annotatedText.plainText
+          if (labelText.trimEnd().lastOrNull() in LABEL_END_PUNCTUATION) {
+            listOf(LABEL_SEPARATOR, label.annotatedText)
+          } else {
+            listOf(LABEL_SEPARATOR, label.annotatedText, LABEL_PERIOD)
+          }
+        }
+
+    return AnnotatedTextFragment(
+      AnnotatedTextSlicer.mergeAnnotatedTexts(annotatedTexts),
+      this.codeFragment,
+      this.document,
+      this.additionalDictionary,
+    )
+  }
+
+  // Whether a source position in the text returned by withLabelsAppended lies
+  // in the appended labels.
+  fun isInAppendedLabels(pos: Int): Boolean =
+    this.labels.isNotEmpty() && (pos >= getSourceLength(this.annotatedText))
+
+  // Maps a source range in the text returned by withLabelsAppended to this
+  // fragment's source. A range in a label maps to that label's position inside
+  // its formula. A range that starts in the text and ends in the labels is cut
+  // at the end of the text. Returns null for a range that spans a separator, and
+  // for an empty range at the end of a label: Premium asks for a period after
+  // each label on the blank line that follows it (see
+  // LanguageToolRuleMatch.isLineBreakOnlySpan), but a label is not a sentence.
+  fun mapAppendedRange(
+    fromPos: Int,
+    toPos: Int,
+  ): Pair<Int, Int>? {
+    val textEnd: Int = getSourceLength(this.annotatedText)
+    if (toPos <= textEnd) return Pair(fromPos, toPos)
+    if (fromPos < textEnd) return Pair(fromPos, textEnd)
+
+    var labelStart: Int = textEnd
+
+    for (label: Label in this.labels) {
+      labelStart += LABEL_SEPARATOR_TEXT.length
+      val labelEnd: Int = labelStart + label.sourceLength
+
+      if ((fromPos == labelEnd) && (toPos == labelEnd)) return null
+
+      if ((fromPos >= labelStart) && (toPos <= labelEnd)) {
+        return Pair(label.fromPos + fromPos - labelStart, label.fromPos + toPos - labelStart)
+      }
+
+      labelStart = labelEnd
+    }
+
+    return null
+  }
+
+  // Text inside a formula, converted like the text around the formula. fromPos
+  // is the source position of its first character, relative to this fragment's
+  // annotated text; its source is the formula's source from there.
+  class Label(
+    val fromPos: Int,
+    val annotatedText: AnnotatedText,
+  ) {
+    val sourceLength: Int = getSourceLength(annotatedText)
+    val toPos: Int = fromPos + sourceLength
+
+    fun shifted(offset: Int): Label = Label(this.fromPos + offset, this.annotatedText)
+  }
+
   // A markup part and the plain text it was replaced by, which contains one or
   // more placeholder words. The positions are the source range of the markup
   // part, relative to this fragment's annotated text.
@@ -89,6 +185,20 @@ class AnnotatedTextFragment(
   )
 
   companion object {
+    private const val LABEL_SEPARATOR_TEXT = "\n\n"
+    private val LABEL_SEPARATOR: AnnotatedText =
+      AnnotatedTextBuilder().addText(LABEL_SEPARATOR_TEXT).build()
+
+    // The period after a label, with no source.
+    private val LABEL_PERIOD: AnnotatedText = AnnotatedTextBuilder().addMarkup("", ".").build()
+    private val LABEL_END_PUNCTUATION: Set<Char> = setOf('.', '!', '?', ':', ';', ',')
+
+    // TEXT and MARKUP parts are source; FAKE_CONTENT exists only in the plain text.
+    fun getSourceLength(annotatedText: AnnotatedText): Int =
+      annotatedText.parts.sumOf {
+        if (it.type == TextPart.Type.FAKE_CONTENT) 0 else it.part.length
+      }
+
     private fun getPlaceholders(parts: List<TextPart>): List<Placeholder> {
       val placeholders = ArrayList<Placeholder>()
       var sourcePos = 0

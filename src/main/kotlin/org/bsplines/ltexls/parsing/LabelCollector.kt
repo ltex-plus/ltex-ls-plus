@@ -1,0 +1,84 @@
+/* Copyright (C) 2019-2025
+ * Julian Valentin, Daniel Spitzer, LTeX+ Development Community
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+package org.bsplines.ltexls.parsing
+
+import org.languagetool.markup.AnnotatedText
+import org.languagetool.markup.AnnotatedTextBuilder
+
+// Collects the labels of a CodeAnnotatedTextBuilder: text inside formulas, such
+// as `max` in `$v_\\text{max}$`. Between start and end, the builder adds its text
+// and markup to `builder`.
+class LabelCollector {
+  private val labelList = mutableListOf<AnnotatedTextFragment.Label>()
+  private var fromPos = 0
+
+  var builder: AnnotatedTextBuilder? = null
+    private set
+
+  val labels: List<AnnotatedTextFragment.Label>
+    get() = this.labelList
+
+  val isOpen: Boolean
+    get() = (this.builder != null)
+
+  // Opens a label whose first character is at sourcePos.
+  fun start(sourcePos: Int) {
+    this.builder = TextJoiningBuilder()
+    this.fromPos = sourcePos
+  }
+
+  // Closes the label. A label with no plain text other than whitespace is dropped.
+  fun end() {
+    val labelText: AnnotatedText = this.builder?.build() ?: return
+    this.builder = null
+    if (labelText.plainText.isNotBlank()) {
+      this.labelList.add(AnnotatedTextFragment.Label(this.fromPos, labelText))
+    }
+  }
+
+  // LanguageTool's AnnotatedTextBuilder makes one TEXT part of each addText
+  // call, and the LaTeX builder adds text one character at a time. This builder
+  // joins consecutive text into one TEXT part, as CodeAnnotatedTextBuilder does
+  // for the prose. LanguageToolRuleMatch cuts Premium matches at the end of the
+  // TEXT part where they start, so a label of one-character parts would cut a
+  // misspelled word after its first letter.
+  private class TextJoiningBuilder : AnnotatedTextBuilder() {
+    private val pendingText = StringBuilder()
+
+    override fun addText(text: String?): AnnotatedTextBuilder {
+      this.pendingText.append(text ?: "")
+      return this
+    }
+
+    override fun addMarkup(markup: String?): AnnotatedTextBuilder {
+      addPendingText()
+      return super.addMarkup(markup)
+    }
+
+    override fun addMarkup(
+      markup: String?,
+      interpretAs: String?,
+    ): AnnotatedTextBuilder {
+      addPendingText()
+      return super.addMarkup(markup, interpretAs)
+    }
+
+    override fun build(): AnnotatedText {
+      addPendingText()
+      return super.build()
+    }
+
+    private fun addPendingText() {
+      if (this.pendingText.isNotEmpty()) {
+        super.addText(this.pendingText.toString())
+        this.pendingText.setLength(0)
+      }
+    }
+  }
+}

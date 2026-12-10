@@ -51,6 +51,26 @@ class SettingsTest {
     assertFalse(isPremium("not a uri"))
   }
 
+  // ltex.labels.disabledRules replaces the default for the languages it lists.
+  @Test
+  fun testLabelsDisabledRules() {
+    val germanRules = JsonArray()
+    germanRules.add("QB_NEW_*_PUNCTUATION_*")
+    val byLanguage = JsonObject()
+    byLanguage.add("de-DE", germanRules)
+    val labels = JsonObject()
+    labels.add("disabledRules", byLanguage)
+    val jsonSettings = JsonObject()
+    jsonSettings.add("labels", labels)
+
+    val settings: Settings = Settings.fromJson(jsonSettings)
+    assertEquals(
+      setOf("QB_NEW_*_PUNCTUATION_*"),
+      settings.copy(_languageShortCode = "de-DE").labelsDisabledRules,
+    )
+    assertEquals(Settings.DEFAULT_LABELS_DISABLED_RULES, settings.labelsDisabledRules)
+  }
+
   @Test
   fun testExpandExternalDictionaryFiles() {
     val dictionaryFile: File = File.createTempFile("ltex-dict-", ".txt")

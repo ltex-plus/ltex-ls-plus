@@ -51,6 +51,7 @@ data class Settings(
   private val _paragraphCacheEnabled: Boolean? = null,
   private val _paragraphCacheTtlMinutes: Long? = null,
   private val _maxRequestSize: Int? = null,
+  private val _allLabelsDisabledRules: Map<String, Set<String>>? = null,
   // External setting files: settingName -> language -> the external files, as
   // listed after the ":", in order. Populated only when the server owns external
   // files (client opted out); used by the server-side quick-fix commands to know
@@ -65,6 +66,16 @@ data class Settings(
     get() = (this._allDictionaries?.get(this.languageShortCode) ?: setOf())
   val disabledRules: Set<String>
     get() = (this._allDisabledRules?.get(this.languageShortCode) ?: setOf())
+
+  // Rules not applied to labels, the text inside formulas (see
+  // AnnotatedTextFragment.labels), on top of disabledRules. A language without
+  // an entry uses DEFAULT_LABELS_DISABLED_RULES.
+  val labelsDisabledRules: Set<String>
+    get() =
+      (
+        this._allLabelsDisabledRules?.get(this.languageShortCode)
+          ?: DEFAULT_LABELS_DISABLED_RULES
+      )
   val enabledRules: Set<String>
     get() = (this._allEnabledRules?.get(this.languageShortCode) ?: setOf())
   val hiddenFalsePositives: Set<HiddenFalsePositive>
@@ -316,6 +327,13 @@ data class Settings(
       mapOf(Pair("default", DiagnosticSeverity.Information))
     val DEFAULT_PREFERRED_VARIANTS: List<String> = listOf("en-US", "de-DE", "pt-BR")
 
+    // A label, such as `akk,max` in `$f_\text{akk,max}$`, is checked as a
+    // paragraph of its own, but it is rarely a sentence: these rules report it
+    // as one (a capital at its start), or rewrite it as prose (the rules of
+    // LanguageTool Premium). Spelling is checked in labels whatever this lists.
+    val DEFAULT_LABELS_DISABLED_RULES: Set<String> =
+      setOf("UPPERCASE_SENTENCE_START", "QB_NEW_*", "AI_*")
+
     // Prefix marking a setting entry as an external file path (LTeX convention).
     private const val EXTERNAL_FILE_PREFIX = ":"
 
@@ -506,6 +524,10 @@ data class Settings(
         getSettingFromJsonAsLong(jsonSettings, "paragraphCacheTtlMinutes")
       val maxRequestSize: Int? =
         getSettingFromJsonAsLong(jsonSettings, "maxRequestSize")?.toInt()
+      val allLabelsDisabledRules: Map<String, Set<String>>? =
+        convertJsonObjectToMapOfLists(
+          getSettingFromJsonAsJsonObject(jsonWorkspaceSpecificSettings2, "labels.disabledRules"),
+        )?.mapValues { it.value.toSet() }
 
       return Settings(
         enabled,
@@ -536,6 +558,7 @@ data class Settings(
         paragraphCacheEnabled,
         paragraphCacheTtlMinutes,
         maxRequestSize,
+        allLabelsDisabledRules,
         externalSettingFiles,
       )
     }

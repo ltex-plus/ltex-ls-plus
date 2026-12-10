@@ -8,6 +8,7 @@
 
 package org.bsplines.ltexls.server
 
+import com.sun.net.httpserver.HttpServer
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.FragmentCache
@@ -17,6 +18,7 @@ import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import java.net.InetSocketAddress
 import java.util.logging.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,6 +46,99 @@ class DocumentCheckerCacheTest {
       )
     }
     assertEquals(first.first.size, second.first.size)
+  }
+
+  // A misspelled word in `\text` inside a formula is checked after the text and
+  // reported at its source position: with one request per paragraph, with both
+  // paragraphs in one request, and from the cache. The message quotes the word.
+  @Test
+  fun testLabelMatchesMapToTheirFormula() {
+    val code =
+      "The speed \$v_\\text{maxximum}\$ is high.\n\nThe value \$x_\\text{minnimum}\$ is low.\n"
+    val expected: List<Pair<Int, Int>> =
+      listOf("maxximum", "minnimum").map { Pair(code.indexOf(it), code.indexOf(it) + it.length) }
+
+    for (maxRequestSize: Int in listOf(1, 100_000)) {
+      val result = check("latex", code, maxRequestSize)
+      assertEquals(expected, spellingKeys(result).map { Pair(it.second, it.third) })
+      assertTrue(result.first.any { it.message.startsWith("'maxximum'") })
+    }
+
+    val checker: DocumentChecker = sharedChecker()
+    val document: LtexTextDocumentItem = createDocument("untitled:labels.tex", "latex", code)
+    checker.check(document)
+    assertEquals(
+      expected,
+      spellingKeys(checker.check(document)).map { Pair(it.second, it.third) },
+    )
+  }
+
+  // Spelling is always checked in labels, but a rule that asks for a capital or
+  // a small letter is left to ltex.labels.disabledRules, also where Premium names
+  // it like a spelling rule, as in German. A local server answers like Premium,
+  // with both findings on the label `okular`.
+  @Test
+  fun testCapitalizationInLabelIsNotSpelling() {
+    val code = "Es gilt \$b_\\text{okular}\$ hier.\n"
+    // The request carries the markup, so the server answers with positions in
+    // the source: the label starts after the source and the blank line.
+    val labelStart: Int = code.length + 2
+    val response =
+      """{"language":{"code":"de-DE"},"matches":[""" +
+        listOf(
+          "QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_LOWERCASE",
+          "QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_SPELLING",
+        ).joinToString(",") { ruleId: String ->
+          """{"message":"m","replacements":[],"offset":$labelStart,"length":6,""" +
+            """"sentence":"okular","rule":{"id":"$ruleId"}}"""
+        } + "]}"
+    val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/v2/check") { exchange ->
+      val bytes: ByteArray = response.toByteArray()
+      exchange.sendResponseHeaders(200, bytes.size.toLong())
+      exchange.responseBody.use { it.write(bytes) }
+    }
+    server.start()
+
+    try {
+      val checker =
+        DocumentChecker(
+          SettingsManager(
+            Settings(
+              _languageShortCode = "de-DE",
+              _languageToolHttpServerUri = "http://127.0.0.1:${server.address.port}",
+            ),
+          ),
+          FragmentCache(),
+        )
+      val document: LtexTextDocumentItem = createDocument("untitled:case.tex", "latex", code)
+      val matches: List<LanguageToolRuleMatch> = checker.check(document).first
+      assertEquals(
+        listOf("QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_SPELLING"),
+        matches.map { it.ruleId },
+      )
+      assertEquals("okular", code.substring(matches[0].fromPos, matches[0].toPos))
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  // A label is checked as a paragraph of its own but is not a sentence, so a
+  // label that starts with a small letter is not reported.
+  @Test
+  fun testLabelNeedsNoCapital() {
+    val code = "The value \$x_\\text{left}\$ is low.\n"
+    val result = check("latex", code, 100_000)
+    assertTrue(result.first.none { it.ruleId == "UPPERCASE_SENTENCE_START" })
+
+    // ltex.labels.disabledRules decides it: with no rules listed, it is reported.
+    val checker =
+      DocumentChecker(
+        SettingsManager(Settings(_allLabelsDisabledRules = mapOf("en-US" to emptySet()))),
+        FragmentCache(),
+      )
+    val document: LtexTextDocumentItem = createDocument("untitled:capital.tex", "latex", code)
+    assertTrue(checker.check(document).first.any { it.ruleId == "UPPERCASE_SENTENCE_START" })
   }
 
   // An entry of ltex.disabledRules may end in `*`, which disables every rule whose
