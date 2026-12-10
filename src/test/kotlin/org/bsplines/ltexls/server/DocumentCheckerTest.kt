@@ -412,6 +412,17 @@ class DocumentCheckerTest {
     assertMatchIs(matches[0], "EN_A_VS_AN", "This is an test.", 239, 241)
   }
 
+  // An entry of ltex.disabledRules may end in `*`, which disables every rule whose
+  // ID starts with what comes before it.
+  @Test
+  fun testDisabledRulesWithWildcard() {
+    val document: LtexTextDocumentItem = createDocument("markdown", "This is qwertyunknown.\n")
+    assertTrue(checkDocument(document).first.any { it.isUnknownWordRule() })
+
+    val settings = Settings(_allDisabledRules = mapOf("en-US" to setOf("MORFOLOGIK_*")))
+    assertTrue(checkDocument(document, settings).first.none { it.isUnknownWordRule() })
+  }
+
   @Test
   fun testLanguageDetection() {
     val document: LtexTextDocumentItem =
