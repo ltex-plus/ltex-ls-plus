@@ -645,6 +645,45 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     )
   }
 
+  // The text of an inline footnote is a label checked as prose; the footnote
+  // does not split the sentence. A formula in it is a placeholder in the label,
+  // and its own label follows. A footnote may be wrapped over several lines; one
+  // with no `]` before the blank line that ends its paragraph is sent as typed.
+  @Test
+  fun testInlineFootnoteIsProseLabel() {
+    val code =
+      "The lens[fn:: With a short focal length \\(f_\\text{ob}\\).] is thin, " +
+        "the mirror[fn:note: See [[https://example.org][the page]].] is not.\n" +
+        "A wrapped[fn:: footnote\nover two lines.] ends here.\n\n" +
+        "An open[fn:: footnote\n\nends here.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("org")
+    builder.setSettings(Settings())
+    assertEquals(
+      "The lens is thin, the mirror is not.\nA wrapped ends here.\n\n" +
+        "An open[fn:: footnote\n\nends here.\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf(
+        "With a short focal length Dummy0.",
+        "ob",
+        "See the page.",
+        "footnote\nover two lines.",
+      ),
+      builder.labels.map { it.annotatedText.plainText },
+    )
+    assertEquals(
+      listOf(
+        "With a short focal length \\(f_\\text{ob}\\).",
+        "ob",
+        "See [[https://example.org][the page]].",
+        "footnote\nover two lines.",
+      ),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+    assertEquals(listOf(true, false, true, true), builder.labels.map { it.isProse })
+  }
+
   @Test
   fun testLatexFragments() {
     assertPlainText(

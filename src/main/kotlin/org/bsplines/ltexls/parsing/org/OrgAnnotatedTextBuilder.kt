@@ -25,7 +25,17 @@ class OrgAnnotatedTextBuilder(
   private val closingLineStartStack = ArrayDeque<Int>()
   private val objectTypeStack = ArrayDeque<ObjectType>()
 
+  // Position of the `]` that closes the open inline footnote, or -1.
+  private var inlineFootnoteEnd = -1
+
   override fun processCharacter() {
+    if (this.pos == this.inlineFootnoteEnd) {
+      this.inlineFootnoteEnd = -1
+      this.labelCollector.end()
+      addMarkup(this.curString)
+      return
+    }
+
     if (this.isStartOfLine) {
       processWhitespaceAtStartOfLine()
       if (this.pos >= this.code.length) return
@@ -226,6 +236,45 @@ class OrgAnnotatedTextBuilder(
       this.labelCollector.addLatexMath(mathCode, this.sourcePos, this.settings, this.dummyCounter)
   }
 
+  // The text of an inline footnote, as in `[fn:: text]` or `[fn:name: text]`, is
+  // checked as a label, with all rules, so that it does not split the sentence.
+  // Returns false if this is no inline footnote that closes in its paragraph.
+  private fun startInlineFootnote(): Boolean {
+    if (this.labelCollector.isOpen) return false
+    val start: MatchResult = matchFromPosition(INLINE_FOOTNOTE_START_REGEX) ?: return false
+    val end: Int = findInlineFootnoteEnd(this.pos + start.value.length) ?: return false
+    addMarkup(start.value)
+    this.labelCollector.start(this.sourcePos, isProse = true)
+    this.inlineFootnoteEnd = end
+    return true
+  }
+
+  // Position of the `]` that closes an inline footnote whose text starts at
+  // start, or null if its paragraph ends first. As in Org, the footnote may
+  // continue on the next lines, as when it is wrapped, up to a blank line or a
+  // headline. Brackets inside it, as in a link, are paired.
+  private fun findInlineFootnoteEnd(start: Int): Int? {
+    var depth = 0
+
+    for (i: Int in start until this.code.length) {
+      when (this.code[i]) {
+        '[' -> depth++
+        ']' -> if (depth == 0) return i else depth--
+        '\n' -> if (isParagraphEnd(i + 1)) return null
+      }
+    }
+
+    return null
+  }
+
+  // Whether a blank line or a headline, which ends a paragraph, starts at pos.
+  private fun isParagraphEnd(pos: Int): Boolean =
+    PARAGRAPH_END_REGEX
+      .toPattern()
+      .matcher(this.code)
+      .region(pos, this.code.length)
+      .lookingAt()
+
   // Org treats an opening line as a block, drawer or environment only if its closing line
   // follows before the next headline and inside the enclosing element. Otherwise the opening
   // line is an ordinary line, and the lines after it are parsed as usual.
@@ -341,6 +390,8 @@ class OrgAnnotatedTextBuilder(
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(FOOTNOTE_REFERENCE_REGEX1)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
+    } else if (startInlineFootnote()) {
+      // The footnote's text follows as a label.
     } else if (matchFromPosition(FOOTNOTE_REFERENCE_REGEX2)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(INLINE_BABEL_CALL_REGEX)?.also { matchResult = it } != null) {
@@ -851,6 +902,12 @@ class OrgAnnotatedTextBuilder(
     private val FOOTNOTE_REFERENCE_REGEX1 =
       Regex(
         "^\\[fn:[-0-9A-Z_a-z]*]",
+        RegexOption.IGNORE_CASE,
+      )
+    private val PARAGRAPH_END_REGEX = Regex("[ \t]*(?:\r?\n|$)|\\*+ ")
+    private val INLINE_FOOTNOTE_START_REGEX =
+      Regex(
+        "^\\[fn:[-0-9A-Z_a-z]*:[ \t]*",
         RegexOption.IGNORE_CASE,
       )
     private val FOOTNOTE_REFERENCE_REGEX2 =

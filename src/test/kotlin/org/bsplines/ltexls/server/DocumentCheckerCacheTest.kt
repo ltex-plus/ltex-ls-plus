@@ -141,6 +141,28 @@ class DocumentCheckerCacheTest {
     assertTrue(checker.check(document).first.any { it.ruleId == "UPPERCASE_SENTENCE_START" })
   }
 
+  // The text of an inline Org footnote is checked with all rules, as prose, so a
+  // small letter at its start is reported, and a finding in it is reported at
+  // its source position.
+  @Test
+  fun testFootnoteIsCheckedAsProse() {
+    val code = "The lens[fn:: with a qwertyunknown focal length.] is thin.\n"
+    val matches: List<LanguageToolRuleMatch> = check("org", code, 100_000).first
+    assertTrue(
+      matches.any {
+        (it.ruleId == "UPPERCASE_SENTENCE_START") &&
+          (code.substring(it.fromPos, it.toPos) == "with")
+      },
+      matches.toString(),
+    )
+    assertTrue(
+      matches.any {
+        it.isUnknownWordRule() && (code.substring(it.fromPos, it.toPos) == "qwertyunknown")
+      },
+      matches.toString(),
+    )
+  }
+
   // An entry of ltex.disabledRules may end in `*`, which disables every rule whose
   // ID starts with what comes before it.
   @Test
