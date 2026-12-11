@@ -61,7 +61,7 @@ class CodeActionProviderTest {
   @Test
   fun testPlaceholderIsNotOfferedForDictionary() {
     val code = "We use \$x\$ here.\n"
-    val fragments: List<AnnotatedTextFragment> = checkLatex(code)
+    val fragments: List<AnnotatedTextFragment> = check("latex", code)
     assertEquals("We use Ina0 here. ", fragments[0].annotatedText.plainText)
 
     assertFalse(offersDictionary(code, fragments, "\$x\$"))
@@ -74,7 +74,7 @@ class CodeActionProviderTest {
   @Test
   fun testWordInFormulaIsOfferedForDictionary() {
     val code = "The speed \$v_\\text{maxximum}\$ is high, says Ina2.\n"
-    val fragments: List<AnnotatedTextFragment> = checkLatex(code)
+    val fragments: List<AnnotatedTextFragment> = check("latex", code)
     assertEquals(1, fragments[0].labels.size)
 
     assertTrue(offersDictionary(code, fragments, "maxximum"))
@@ -82,9 +82,27 @@ class CodeActionProviderTest {
     assertFalse(offersDictionary(code, fragments, "\$v_\\text{maxximum}\$"))
   }
 
-  private fun checkLatex(code: String): List<AnnotatedTextFragment> =
+  // Labels nest: the text of an Org footnote is a label, and a formula in it adds
+  // its own. A word in the formula's text lies in both, and the formula's label,
+  // the innermost, decides: the word can be added to the dictionary.
+  @Test
+  fun testWordInFormulaInFootnoteIsOfferedForDictionary() {
+    val code = "Text[fn:: see \$v_\\text{maxximum}\$ here] end.\n"
+    val fragments: List<AnnotatedTextFragment> = check("org", code)
+    assertEquals(2, fragments[0].labels.size)
+
+    val from: Int = code.indexOf("maxximum")
+    assertEquals("maxximum", fragments[0].getSubstringOfPlainText(from, from + 8))
+    assertTrue(offersDictionary(code, fragments, "maxximum"))
+    assertTrue(offersDictionary(code, fragments, "here"))
+  }
+
+  private fun check(
+    codeLanguageId: String,
+    code: String,
+  ): List<AnnotatedTextFragment> =
     DocumentChecker(SettingsManager())
-      .check(DocumentCheckerTest.createDocument("latex", code))
+      .check(DocumentCheckerTest.createDocument(codeLanguageId, code))
       .second
 
   private fun offersDictionary(

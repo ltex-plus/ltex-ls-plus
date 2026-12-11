@@ -25,9 +25,10 @@ class AnnotatedTextFragment(
   // rather than a set of offsets: it survives the paragraph slicing and merging
   // that would invalidate stored positions.
   val additionalDictionary: Set<String> = emptySet(),
-  // Text inside formulas, such as `max` in `$v_\\text{max}$`, in document order.
-  // The formula reaches LanguageTool as one placeholder, and its labels are
-  // checked as paragraphs appended after the text; see withLabelsAppended.
+  // Text inside formulas, such as `max` in `$v_\\text{max}$`, and the text of
+  // inline footnotes in Org, in document order. The formula or footnote does not
+  // split the sentence, and its labels are checked as paragraphs appended after
+  // the text; see withLabelsAppended.
   val labels: List<Label> = emptyList(),
 ) {
   private var plainText: String? = null
@@ -56,14 +57,14 @@ class AnnotatedTextFragment(
     fromPos: Int,
     toPos: Int,
   ): String {
-    for (label: Label in this.labels) {
-      if ((fromPos >= label.fromPos) && (toPos <= label.toPos)) {
-        val labelText: AnnotatedText = label.annotatedText
-        return labelText.plainText.substring(
-          getPlainTextPosition(labelText, fromPos - label.fromPos, false),
-          getPlainTextPosition(labelText, toPos - label.fromPos, true),
-        )
-      }
+    val label: Label? = getInnermostLabel(fromPos, toPos)
+
+    if (label != null) {
+      val labelText: AnnotatedText = label.annotatedText
+      return labelText.plainText.substring(
+        getPlainTextPosition(labelText, fromPos - label.fromPos, false),
+        getPlainTextPosition(labelText, toPos - label.fromPos, true),
+      )
     }
 
     val plainText: String =
@@ -99,16 +100,19 @@ class AnnotatedTextFragment(
     fromPos: Int,
     toPos: Int,
   ): Boolean {
-    for (label: Label in this.labels) {
-      if ((fromPos >= label.fromPos) && (toPos <= label.toPos)) {
-        return label.placeholders.any {
-          it.overlaps(fromPos - label.fromPos, toPos - label.fromPos)
-        }
-      }
-    }
-
-    return this.placeholders.any { it.overlaps(fromPos, toPos) }
+    val label: Label =
+      getInnermostLabel(fromPos, toPos)
+        ?: return this.placeholders.any { it.overlaps(fromPos, toPos) }
+    return label.placeholders.any { it.overlaps(fromPos - label.fromPos, toPos - label.fromPos) }
   }
+
+  // The innermost label that contains a source range, or null if it lies in the
+  // text. Labels can nest: the text of an Org footnote is a label, and a formula
+  // in it adds its own labels, which come after the footnote's in this.labels.
+  private fun getInnermostLabel(
+    fromPos: Int,
+    toPos: Int,
+  ): Label? = this.labels.lastOrNull { (fromPos >= it.fromPos) && (toPos <= it.toPos) }
 
   // The length of the text that a check sends to LanguageTool for this fragment: its plain text
   // and the labels appended to it (see withLabelsAppended). A request is limited by this length,
@@ -147,9 +151,21 @@ class AnnotatedTextFragment(
   }
 
   // Whether a source position in the text returned by withLabelsAppended lies
-  // in the appended labels.
-  fun isInAppendedLabels(pos: Int): Boolean =
-    this.labels.isNotEmpty() && (pos >= getSourceLength(this.annotatedText))
+  // in an appended label that ltex.labels.disabledRules applies to, that is, one
+  // not checked as prose.
+  fun isInAppendedLabelWithLabelRules(pos: Int): Boolean {
+    var labelStart: Int = getSourceLength(this.annotatedText)
+    if (pos < labelStart) return false
+
+    for (label: Label in this.labels) {
+      labelStart += LABEL_SEPARATOR_TEXT.length
+      val labelEnd: Int = labelStart + label.sourceLength
+      if (pos <= labelEnd) return !label.isProse
+      labelStart = labelEnd
+    }
+
+    return false
+  }
 
   // Maps a source range in the text returned by withLabelsAppended to this
   // fragment's source. A range in a label maps to that label's position inside
@@ -184,18 +200,22 @@ class AnnotatedTextFragment(
     return null
   }
 
-  // Text inside a formula, converted like the text around the formula. fromPos
-  // is the source position of its first character, relative to this fragment's
-  // annotated text; its source is the formula's source from there.
+  // Text inside a formula, converted like the text around the formula, or the
+  // text of an inline footnote. fromPos is the source position of its first
+  // character, relative to this fragment's annotated text; its source is the
+  // formula's or footnote's source from there. A label with isProse, such as a
+  // footnote, is checked with all rules; ltex.labels.disabledRules applies to
+  // the others.
   class Label(
     val fromPos: Int,
     val annotatedText: AnnotatedText,
+    val isProse: Boolean = false,
   ) {
     val sourceLength: Int = getSourceLength(annotatedText)
     val toPos: Int = fromPos + sourceLength
     val placeholders: List<Placeholder> by lazy { getPlaceholders(this.annotatedText.parts) }
 
-    fun shifted(offset: Int): Label = Label(this.fromPos + offset, this.annotatedText)
+    fun shifted(offset: Int): Label = Label(this.fromPos + offset, this.annotatedText, this.isProse)
   }
 
   // A markup part and the plain text it was replaced by, which contains one or
