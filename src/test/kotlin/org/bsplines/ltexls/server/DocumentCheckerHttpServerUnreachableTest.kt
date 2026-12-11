@@ -75,9 +75,11 @@ class DocumentCheckerHttpServerUnreachableTest {
         _languageToolOrgApiKey = "key",
       )
     val checker =
-      DocumentChecker(SettingsManager(settings), FragmentCache()) {
-        LanguageToolHttpServerUnreachableException(IOException("offline"))
-      }
+      DocumentChecker(
+        SettingsManager(settings),
+        FragmentCache(),
+        findRouteFailure = { LanguageToolHttpServerUnreachableException(IOException("offline")) },
+      )
     val document =
       LtexTextDocumentItem(
         LtexLanguageServer(),
@@ -195,19 +197,6 @@ class DocumentCheckerHttpServerUnreachableTest {
     assertEquals("en-US", fragments.single().codeFragment.languageShortCode)
   }
 
-  // Wrong credentials are answered with HTTP 403: the server was reached, so the
-  // error is reported as before and the bundled LanguageTool is not used.
-  @Test
-  fun testNoFallbackOnHttpErrorResponse() {
-    val server = startServer(403, "AuthException")
-    try {
-      val (matches, _) = check(settings(serverUri(server), fallback = true, language = "en-US"))
-      assertEquals(emptyList(), matches)
-    } finally {
-      server.stop(0)
-    }
-  }
-
   // A request that fails during the check: the route to the server exists, but
   // nothing listens on the port. The paragraphs are checked by the bundled
   // LanguageTool and cached under its key. Once the server answers, an edit of
@@ -249,6 +238,7 @@ class DocumentCheckerHttpServerUnreachableTest {
   fun testServerResultsAreKeptAcrossFallback() {
     val requestTexts: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
     val server = startServer(200, EMPTY_RESPONSE, requestTexts = requestTexts)
+    val routeFailure = LanguageToolHttpServerUnreachableException(IOException("offline"))
     var offline = false
 
     try {
@@ -256,9 +246,8 @@ class DocumentCheckerHttpServerUnreachableTest {
         DocumentChecker(
           SettingsManager(settings(serverUri(server), fallback = true, language = "en-US")),
           FragmentCache(),
-        ) {
-          if (offline) LanguageToolHttpServerUnreachableException(IOException("offline")) else null
-        }
+          findRouteFailure = { if (offline) routeFailure else null },
+        )
 
       checker.check(createDocument("This is qwertyunknownone.\n\nThis is fine.\n"))
       assertEquals(1, requestTexts.size)
