@@ -38,6 +38,9 @@
       <action type="update" due-to="Andrea Alberti (@alberti42)">
         Check the text of inline footnotes in Org, such as `[fn:: …]` and `[fn:name: …]`, also when they are wrapped over several lines. Their text was not checked, and a footnote wrapped over several lines was sent as typed, `[fn::` included. The text is now checked in the same request as the text around the footnote, appended after that text, so the footnote does not split the sentence, and findings in it are reported at their position in the footnote. It is checked like any other prose.
       </action>
+      <action type="update" due-to="Andrea Alberti (@alberti42)">
+        Replace a word with a subscript or superscript in braces in Org, such as `H_{2}O` or `x^{high}`, with a placeholder, and check the text in the braces as text inside a formula is checked: after the text, with `ltex.labels.disabledRules`. The word was sent as typed, braces included. Text in braces with no letter, as in `10^{-3}`, is not checked. A subscript without braces, as in `v_max`, is sent as typed, as before.
+      </action>
       <action type="fix" issue="ltex-plus/ltex-ls-plus#226" due-to="Andrea Alberti (@alberti42)">
         Fix `ltex.dictionary` entries not being accepted after inline code at the start of a paragraph. In Markdown, Org and reStructuredText, when such a paragraph was checked in the same request as the paragraph before it (for example when a file is opened), the word quoted in a spelling diagnostic was taken from the wrong part of the text — `'runs frobn': Possible spelling mistake found.` instead of `'frobnitz': …` — although the underline was in the right place. The dictionary check compares its entries against that quoted word, so the entry never matched and the word stayed flagged. This happened with every backend.
       </action>

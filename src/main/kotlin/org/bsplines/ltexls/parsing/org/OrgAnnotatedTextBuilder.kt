@@ -275,6 +275,18 @@ class OrgAnnotatedTextBuilder(
       .region(pos, this.code.length)
       .lookingAt()
 
+  // A word with a subscript or superscript in braces, such as `H_{2}O` or
+  // `x^{high}`, is one placeholder, and the text in each pair of braces is a
+  // label. Without braces, as in `v_max`, the word stays text, as before.
+  private fun addScriptWord(word: String) {
+    for (script: MatchResult in SCRIPT_REGEX.findAll(word)) {
+      val scriptText: MatchGroup = script.groups[1] ?: continue
+      this.labelCollector.addPlainText(scriptText.value, this.sourcePos + scriptText.range.first)
+    }
+
+    addMarkup(word, generateDummy())
+  }
+
   // Org treats an opening line as a block, drawer or environment only if its closing line
   // follows before the next headline and inside the enclosing element. Otherwise the opening
   // line is an ordinary line, and the lines after it are parsed as usual.
@@ -460,6 +472,11 @@ class OrgAnnotatedTextBuilder(
     ) {
       this.objectTypeStack.add(ObjectType.RegularLinkDescription)
       addMarkup(matchResult?.value)
+    } else if (
+      (this.isStartOfLine || !this.code[this.pos - 1].isLetterOrDigit()) &&
+      (matchFromPosition(SCRIPT_WORD_REGEX)?.also { matchResult = it } != null)
+    ) {
+      addScriptWord(matchResult?.value ?: "")
     } else if (
       (matchInlineStartFromPosition(TEXT_MARKUP_MARKER_REGEX)?.also { matchResult = it } != null) ||
       (matchInlineEndFromPosition(TEXT_MARKUP_MARKER_REGEX)?.also { matchResult = it } != null)
@@ -904,6 +921,10 @@ class OrgAnnotatedTextBuilder(
         "^\\[fn:[-0-9A-Z_a-z]*]",
         RegexOption.IGNORE_CASE,
       )
+    private val SCRIPT_WORD_REGEX =
+      Regex("^[\\p{L}\\p{N}]+(?:[_^]\\{[^{}\r\n]*}[\\p{L}\\p{N}]*)+")
+    private val SCRIPT_REGEX = Regex("[_^]\\{([^{}\r\n]*)}")
+
     private val PARAGRAPH_END_REGEX = Regex("[ \t]*(?:\r?\n|$)|\\*+ ")
     private val INLINE_FOOTNOTE_START_REGEX =
       Regex(

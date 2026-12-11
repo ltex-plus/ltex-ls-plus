@@ -163,6 +163,19 @@ class DocumentCheckerCacheTest {
     )
   }
 
+  // The text in the braces of an Org superscript is checked as a label, and a
+  // misspelled word in it is reported at its source position.
+  @Test
+  fun testOrgSuperscriptIsChecked() {
+    val code = "The value x^{qwertyunknown} is low.\n"
+    val matches: List<LanguageToolRuleMatch> = check("org", code, 100_000).first
+    assertEquals(
+      listOf("qwertyunknown"),
+      matches.filter { it.isUnknownWordRule() }.map { code.substring(it.fromPos, it.toPos) },
+      matches.toString(),
+    )
+  }
+
   // An entry of ltex.disabledRules may end in `*`, which disables every rule whose
   // ID starts with what comes before it.
   @Test

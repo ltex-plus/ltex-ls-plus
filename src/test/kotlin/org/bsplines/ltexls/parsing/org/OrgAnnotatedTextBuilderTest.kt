@@ -684,6 +684,24 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     assertEquals(listOf(true, false, true, true), builder.labels.map { it.isProse })
   }
 
+  // A word with a subscript or superscript in braces is one placeholder, and the
+  // text in the braces is a label. Text with no letter adds no label. Without
+  // braces, the text stays as typed.
+  @Test
+  fun testBracedScriptsAreLabels() {
+    val code = "Water is H_{2}O, x^{high} and x_{a}^{b}, not v_max.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("org")
+    builder.setSettings(Settings())
+    assertEquals(
+      "Water is Dummy0, Dummy1 and Dummy2, not v_max.\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf("high", "a", "b"),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+  }
+
   @Test
   fun testLatexFragments() {
     assertPlainText(
