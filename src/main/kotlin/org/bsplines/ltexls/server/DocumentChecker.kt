@@ -10,6 +10,7 @@ package org.bsplines.ltexls.server
 
 import org.apache.commons.text.StringEscapeUtils
 import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
+import org.bsplines.ltexls.languagetool.LanguageToolHttpServerRejectedException
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableException
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
@@ -57,6 +58,9 @@ class DocumentChecker(
   private val findRouteFailure: () -> LanguageToolHttpServerUnreachableException? = {
     findRouteFailure(settingsManager)
   },
+  // Shows an error message to the user. The server passes one that sends
+  // window/showMessage to the client.
+  private val showErrorMessage: (String) -> Unit = {},
 ) {
   private var simpleLanguageIdentifier: SimpleLanguageIdentifier
 
@@ -102,6 +106,11 @@ class DocumentChecker(
   // placeholder; see DummyGenerator) and checked by it, or the failure is
   // logged, without sending a request.
   private var routeFailure: LanguageToolHttpServerUnreachableException? = null
+
+  // Set for the rest of a check once the HTTP server rejected a request with a
+  // status other than 413, such as 403 for a wrong API key: the other requests
+  // of the check would be rejected too, so they are not sent.
+  private var isCheckStopped = false
 
   private fun fragmentizeDocument(
     document: LtexTextDocumentItem,
@@ -176,7 +185,7 @@ class DocumentChecker(
 
     for (annotatedTextFragment: AnnotatedTextFragment in annotatedTextFragments) {
       val relativeMatches: List<LanguageToolRuleMatch> =
-        checkAnnotatedTextFragmentRelative(annotatedTextFragment, rangeStartPos)
+        checkAnnotatedTextFragmentRelative(annotatedTextFragment, rangeStartPos).matches
       matches.addAll(
         shiftMatchesToAbsolute(relativeMatches, annotatedTextFragment.codeFragment, rangeStartPos),
       )
@@ -203,11 +212,13 @@ class DocumentChecker(
   // Returns matches with FRAGMENT-RELATIVE offsets (ignored matches already
   // removed). Callers apply shiftMatchesToAbsolute. For ltex.language="auto"
   // this resolves and writes codeFragment.languageShortCode as a side effect.
+  // When the LanguageTool HTTP server rejected the check, the rejection is
+  // logged and shown to the user, and the result says so.
   @Suppress("TooGenericExceptionCaught")
   private fun checkAnnotatedTextFragmentRelative(
     annotatedTextFragment: AnnotatedTextFragment,
     rangeStartPos: Int? = null,
-  ): List<LanguageToolRuleMatch> {
+  ): FragmentCheck {
     val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
     var settings: Settings = codeFragment.settings
     this.lastRequestBackend = Backend.Configured
@@ -227,17 +238,19 @@ class DocumentChecker(
         Logging.LOGGER.warning(
           I18n.format("skippingTextCheckAsLanguageToolHasNotBeenInitialized"),
         )
-        return emptyList()
+        return FragmentCheck.Checked(emptyList())
       }
 
     val codeLanguageId: String = codeFragment.codeLanguageId
 
     if (shouldSkipCheck(codeLanguageId, settings, rangeStartPos)) {
       Logging.LOGGER.fine(I18n.format("skippingTextCheckAsLtexHasBeenDisabled", codeLanguageId))
-      return emptyList()
+      return FragmentCheck.Checked(emptyList())
     } else if (settings.allDictionaries.values.any { it.contains("BsPlInEs") }) {
       languageToolInterface.enableEasterEgg()
     }
+
+    if (this.isCheckStopped) return FragmentCheck.Skipped
 
     // The labels (text inside formulas) are checked in the same request,
     // appended after the text; their matches are mapped back to the formulas.
@@ -247,21 +260,18 @@ class DocumentChecker(
     val beforeCheckingInstant: Instant = Instant.now()
     val matches: ArrayList<LanguageToolRuleMatch> =
       try {
-        checkWithBackend(languageToolInterface, checkedFragment, settings).mapNotNullTo(
-          ArrayList(),
-        ) { match: LanguageToolRuleMatch ->
-          if (isDisabledInLabel(match, annotatedTextFragment, settings)) {
-            null
-          } else {
-            annotatedTextFragment.mapAppendedRange(match.fromPos, match.toPos)?.let {
-              match.copy(fromPos = it.first, toPos = it.second)
-            }
-          }
-        }
+        mapAppendedLabelMatches(
+          checkWithBackend(languageToolInterface, checkedFragment, settings),
+          annotatedTextFragment,
+          settings,
+        )
+      } catch (e: LanguageToolHttpServerRejectedException) {
+        reportRejection(e, annotatedTextFragment, rangeStartPos)
+        return FragmentCheck.Rejected(e.statusCode)
       } catch (e: RuntimeException) {
         Tools.rethrowCancellationException(e)
         Logging.LOGGER.severe(I18n.format("languageToolFailed", e))
-        return emptyList()
+        return FragmentCheck.Checked(emptyList())
       }
 
     if (Logging.LOGGER.isLoggable(Level.FINER)) {
@@ -282,7 +292,7 @@ class DocumentChecker(
     )
     removeIgnoredMatches(matches, annotatedTextFragment)
 
-    return matches
+    return FragmentCheck.Checked(matches)
   }
 
   // Whether ltex.labels.disabledRules drops a match: it lies in a label of a
@@ -299,6 +309,54 @@ class DocumentChecker(
       !isSpelling &&
       RuleIdPattern.matchesAny(settings.labelsDisabledRules, match.ruleId)
   }
+
+  // Logs a rejected request and shows it to the user. A request rejected as too
+  // long (413) names the lines of its text, and the other requests of the check
+  // are still sent. After any other status, the check stops.
+  private fun reportRejection(
+    e: LanguageToolHttpServerRejectedException,
+    annotatedTextFragment: AnnotatedTextFragment,
+    rangeStartPos: Int?,
+  ) {
+    var message: String = e.message.orEmpty()
+
+    if (e.statusCode == LanguageToolHttpServerRejectedException.STATUS_CODE_TOO_LONG) {
+      val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
+      val fromPos: Int = codeFragment.fromPos + (rangeStartPos ?: 0)
+      val toPos: Int = fromPos + codeFragment.code.trimEnd().length
+      val fromLine: Int = annotatedTextFragment.document.convertPosition(fromPos).line + 1
+      val toLine: Int = annotatedTextFragment.document.convertPosition(toPos).line + 1
+      message =
+        if (fromLine == toLine) {
+          I18n.format("languageToolHttpServerRejectedCheckAtLine", message, fromLine)
+        } else {
+          I18n.format("languageToolHttpServerRejectedCheckAtLines", message, fromLine, toLine)
+        }
+    } else {
+      this.isCheckStopped = true
+    }
+
+    Logging.LOGGER.severe(message)
+    this.showErrorMessage(message)
+  }
+
+  // Maps the matches of a check with the labels appended back to the fragment:
+  // a match in a label moves to its formula or footnote, and one that
+  // isDisabledInLabel is dropped.
+  private fun mapAppendedLabelMatches(
+    matches: List<LanguageToolRuleMatch>,
+    annotatedTextFragment: AnnotatedTextFragment,
+    settings: Settings,
+  ): ArrayList<LanguageToolRuleMatch> =
+    matches.mapNotNullTo(ArrayList()) { match: LanguageToolRuleMatch ->
+      if (isDisabledInLabel(match, annotatedTextFragment, settings)) {
+        null
+      } else {
+        annotatedTextFragment.mapAppendedRange(match.fromPos, match.toPos)?.let {
+          match.copy(fromPos = it.first, toPos = it.second)
+        }
+      }
+    }
 
   // Resolves ltex.language="auto" with the bundled detector, writes the result to
   // the fragment and returns settings for that language.
@@ -525,6 +583,7 @@ class DocumentChecker(
     val originalSettings: Settings = this.settingsManager.settings
     this.routeFailure =
       if (originalSettings.languageToolHttpServerUri.isNotEmpty()) this.findRouteFailure() else null
+    this.isCheckStopped = false
     val rangeStartPos: Int? = if (range != null) document.convertPosition(range.start) else null
 
     try {
@@ -651,9 +710,10 @@ class DocumentChecker(
   // HTTP 413. The first paragraph always joins even if it alone exceeds the
   // cap (a paragraph is never split across requests): it is sent as-is. The local
   // Java backend has no size limit; an HTTP backend may then reject that one
-  // oversized request (logged, no diagnostics for that paragraph this check),
-  // while every other paragraph still checks normally. This is strictly better
-  // than the pre-cache behavior, where one oversized document failed wholesale.
+  // oversized request (logged and shown to the user, no diagnostics for that
+  // paragraph this check), while every other paragraph still checks normally.
+  // This is strictly better than the pre-cache behavior, where one oversized
+  // document failed wholesale.
   // A >20k-char paragraph with no blank line is ~6 pages of unbroken prose, i.e.
   // effectively never real text.
   internal fun extentOfMissRun(
@@ -694,17 +754,17 @@ class DocumentChecker(
 
     if (run.size == 1) {
       val paragraph: AnnotatedTextFragment = run[0]
-      val relativeMatches: List<LanguageToolRuleMatch> =
-        checkAnnotatedTextFragmentRelative(paragraph, null)
-      cacheParagraph(document.uri, paragraph, relativeMatches, this.lastRequestBackend)
+      val result: FragmentCheck = checkAnnotatedTextFragmentRelative(paragraph, null)
+      if (result is FragmentCheck.Checked) {
+        cacheParagraph(document.uri, paragraph, result.matches, this.lastRequestBackend)
+      }
       annotatedTextFragments.add(paragraph)
-      matches.addAll(shiftMatchesToAbsolute(relativeMatches, paragraph.codeFragment, null))
+      matches.addAll(shiftMatchesToAbsolute(result.matches, paragraph.codeFragment, null))
       return
     }
 
     val mergedFragment: AnnotatedTextFragment = mergeParagraphRun(run, document)
-    val mergedMatches: List<LanguageToolRuleMatch> =
-      checkAnnotatedTextFragmentRelative(mergedFragment, null)
+    val mergedResult: FragmentCheck = checkAnnotatedTextFragmentRelative(mergedFragment, null)
     val backend: Backend = this.lastRequestBackend
     val detectedLanguageShortCode: String = mergedFragment.codeFragment.languageShortCode
 
@@ -713,11 +773,13 @@ class DocumentChecker(
       val paragraphSourceLength: Int = sourceLength(paragraph.annotatedText)
       val paragraphSourceEnd: Int = sourceOffset + paragraphSourceLength
       val relativeMatches: List<LanguageToolRuleMatch> =
-        mergedMatches
+        mergedResult.matches
           .filter { (it.fromPos >= sourceOffset) && (it.fromPos < paragraphSourceEnd) }
           .map { it.copy(fromPos = it.fromPos - sourceOffset, toPos = it.toPos - sourceOffset) }
       paragraph.codeFragment.languageShortCode = detectedLanguageShortCode
-      cacheParagraph(document.uri, paragraph, relativeMatches, backend)
+      if (mergedResult is FragmentCheck.Checked) {
+        cacheParagraph(document.uri, paragraph, relativeMatches, backend)
+      }
       annotatedTextFragments.add(paragraph)
       matches.addAll(shiftMatchesToAbsolute(relativeMatches, paragraph.codeFragment, null))
       sourceOffset += paragraphSourceLength
@@ -874,6 +936,25 @@ class DocumentChecker(
     annotatedText.parts.sumOf {
       if (it.type == TextPart.Type.FAKE_CONTENT) 0 else it.part.length
     }
+
+  // The result of one request to LanguageTool. Only a Checked result is cached:
+  // a text that was rejected or not sent is sent again on the next check.
+  private sealed interface FragmentCheck {
+    val matches: List<LanguageToolRuleMatch>
+      get() = emptyList()
+
+    class Checked(
+      override val matches: List<LanguageToolRuleMatch>,
+    ) : FragmentCheck
+
+    // The HTTP server rejected the request, see reportRejection.
+    class Rejected(
+      val statusCode: Int,
+    ) : FragmentCheck
+
+    // Not sent, as an earlier request of the check was rejected.
+    data object Skipped : FragmentCheck
+  }
 
   // The key of a paragraph in the fragment cache. The key holds the settings,
   // and with them the address of the HTTP server and the account, so each backend
