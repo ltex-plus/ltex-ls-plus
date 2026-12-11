@@ -21,6 +21,8 @@ import org.eclipse.lsp4j.CompletionOptions
 import org.eclipse.lsp4j.ExecuteCommandOptions
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
+import org.eclipse.lsp4j.MessageParams
+import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.ServerInfo
 import org.eclipse.lsp4j.TextDocumentSyncKind
@@ -66,7 +68,14 @@ class LtexLanguageServer :
       // Daemon so an un-shut-down sweeper (e.g. in tests) never pins the JVM.
       Thread(runnable, "ltex-fragment-cache-sweeper").apply { isDaemon = true }
     }
-  val documentChecker = DocumentChecker(this.settingsManager, this.fragmentCache)
+  val documentChecker =
+    DocumentChecker(
+      this.settingsManager,
+      this.fragmentCache,
+      showErrorMessage = {
+        this.languageClient?.showMessage(MessageParams(MessageType.Error, it))
+      },
+    )
   val codeActionProvider = CodeActionProvider(this.settingsManager)
   val completionListProvider = CompletionListProvider(this.settingsManager)
   val ltexTextDocumentService = LtexTextDocumentService(this)
