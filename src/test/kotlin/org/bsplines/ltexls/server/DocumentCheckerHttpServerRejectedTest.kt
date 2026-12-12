@@ -195,6 +195,63 @@ class DocumentCheckerHttpServerRejectedTest {
     }
   }
 
+  // A paragraph rejected as too long is cached as one without mistakes: it would
+  // be rejected again on every check. The next check sends nothing, and the
+  // user gets no second message.
+  @Test
+  fun testTooLongParagraphIsCached() {
+    val requestCount = AtomicInteger()
+    val server =
+      startServer(requestCount) { _: Int, request: String ->
+        if (request.contains("qwertytoolong")) {
+          Pair(413, "Error: Your text exceeds the limit\n")
+        } else {
+          Pair(200, EMPTY_RESPONSE)
+        }
+      }
+    try {
+      val messages = ArrayList<String>()
+      val checker =
+        DocumentChecker(
+          SettingsManager(settings(server, MAX_REQUEST_SIZE)),
+          FragmentCache(),
+          showErrorMessage = { messages.add(it) },
+        )
+      checker.check(createDocument(THREE_PARAGRAPHS))
+      checker.check(createDocument(THREE_PARAGRAPHS))
+      assertEquals(3, requestCount.get())
+      assertEquals(1, messages.size)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  // Paragraphs merged into one request that is rejected as too long are not
+  // cached: the length is that of the request, not of one paragraph.
+  @Test
+  fun testTooLongMergedRequestIsNotCached() {
+    val requestCount = AtomicInteger()
+    val responses = listOf(Pair(413, "Error: Your text exceeds the limit\n"))
+    val server = startServer(responses, requestCount)
+    try {
+      val cache = FragmentCache()
+      val messages = ArrayList<String>()
+      val checker =
+        DocumentChecker(
+          SettingsManager(settings(server)),
+          cache,
+          showErrorMessage = { messages.add(it) },
+        )
+      checker.check(createDocument(THREE_PARAGRAPHS))
+      assertEquals(0, cache.size)
+      checker.check(createDocument(THREE_PARAGRAPHS))
+      assertEquals(2, requestCount.get())
+      assertEquals(2, messages.size)
+    } finally {
+      server.stop(0)
+    }
+  }
+
   // The server sends the rejection to the client as window/showMessage.
   @Test
   fun testServerSendsRejectionToClient() {
