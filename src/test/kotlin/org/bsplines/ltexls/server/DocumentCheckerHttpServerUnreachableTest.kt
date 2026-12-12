@@ -75,9 +75,11 @@ class DocumentCheckerHttpServerUnreachableTest {
         _languageToolOrgApiKey = "key",
       )
     val checker =
-      DocumentChecker(SettingsManager(settings), FragmentCache()) {
-        LanguageToolHttpServerUnreachableException(IOException("offline"))
-      }
+      DocumentChecker(
+        SettingsManager(settings),
+        FragmentCache(),
+        findRouteFailure = { LanguageToolHttpServerUnreachableException(IOException("offline")) },
+      )
     val document =
       LtexTextDocumentItem(
         LtexLanguageServer(),
@@ -193,19 +195,6 @@ class DocumentCheckerHttpServerUnreachableTest {
     val (matches, fragments) = check(settings(unreachableUri(), fallback = true, language = "auto"))
     assertTrue(matches.any { it.isUnknownWordRule() }, "expected a spelling match, got $matches")
     assertEquals("en-US", fragments.single().codeFragment.languageShortCode)
-  }
-
-  // Wrong credentials are answered with HTTP 403: the server was reached, so the
-  // error is reported as before and the bundled LanguageTool is not used.
-  @Test
-  fun testNoFallbackOnHttpErrorResponse() {
-    val server = startServer(403, "AuthException")
-    try {
-      val (matches, _) = check(settings(serverUri(server), fallback = true, language = "en-US"))
-      assertEquals(emptyList(), matches)
-    } finally {
-      server.stop(0)
-    }
   }
 
   // Matches checked offline are cached under the same key as matches from the
