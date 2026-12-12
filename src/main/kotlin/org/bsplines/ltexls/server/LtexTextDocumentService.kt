@@ -20,20 +20,20 @@ import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.CompletionParams
-import org.eclipse.lsp4j.Diagnostic
-import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
-import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.MessageParams
+import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.PublishDiagnosticsParams
-import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.jsonrpc.CancelChecker
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.TextDocumentService
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 
 @Suppress("TooManyFunctions")
@@ -41,6 +41,10 @@ class LtexTextDocumentService(
   val languageServer: LtexLanguageServer,
 ) : TextDocumentService {
   val documents: MutableMap<String, LtexTextDocumentItem> = HashMap()
+
+  // Documents whose failed check has been shown to the user, see
+  // reportCheckFailure.
+  private val urisWithReportedCheckFailure: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
   override fun completion(
     params: CompletionParams,
@@ -137,10 +141,9 @@ class LtexTextDocumentService(
   // Runs in a task on singleThreadExecutorService, whose execute() keeps an
   // exception that escapes the task in the task's future, where nothing reads
   // it. So every failure is caught here, except a cancellation, with which a
-  // newer check replaces this one. A failure is logged and published as one
-  // error diagnostic, the only report of it that a client shows: an empty list
-  // would read as a document without findings, and publishing nothing leaves a
-  // client that waits for diagnostics, such as ltex-cli-plus, waiting forever.
+  // newer check replaces this one. A failure, such as a stack overflow, is a bug:
+  // it is logged and shown to the user as a warning that asks for a report (see
+  // reportCheckFailure).
   @Suppress("TooGenericExceptionCaught")
   internal fun checkAndPublishDiagnostics(document: LtexTextDocumentItem) {
     var exception: Exception? = null
@@ -148,6 +151,7 @@ class LtexTextDocumentService(
     try {
       document.checkAndPublishDiagnosticsWithoutCache()
       document.raiseExceptionIfCanceled()
+      this.urisWithReportedCheckFailure.remove(document.uri)
     } catch (e: ExecutionException) {
       exception = e
     } catch (e: InterruptedException) {
@@ -155,7 +159,7 @@ class LtexTextDocumentService(
     } catch (e: Throwable) {
       Tools.rethrowCancellationException(e)
       Logging.LOGGER.severe(I18n.format("couldNotCheckDocument", e, document.uri))
-      publishCheckFailure(document, e)
+      reportCheckFailure(document, e)
     }
 
     if (exception != null) {
@@ -164,20 +168,27 @@ class LtexTextDocumentService(
     }
   }
 
-  private fun publishCheckFailure(
+  // Publishes an empty list of diagnostics for the document, as publishing
+  // nothing leaves a client that waits for diagnostics, such as ltex-cli-plus,
+  // waiting forever. Then shows a warning that names the failure and asks for a
+  // report. The document is checked again after every change, so a document
+  // whose check keeps failing would show the warning on every keystroke: it is
+  // shown again only after a check of the document has succeeded in between.
+  private fun reportCheckFailure(
     document: LtexTextDocumentItem,
     throwable: Throwable,
   ) {
-    val diagnostic =
-      Diagnostic(
-        Range(Position(0, 0), Position(0, 0)),
-        I18n.format("couldNotCheckThisDocument", throwable.toString()),
-        DiagnosticSeverity.Error,
-        CodeActionProvider.DIAGNOSTIC_SOURCE,
+    val languageClient: LanguageClient = this.languageServer.languageClient ?: return
+    languageClient.publishDiagnostics(PublishDiagnosticsParams(document.uri, emptyList()))
+
+    if (this.urisWithReportedCheckFailure.add(document.uri)) {
+      languageClient.showMessage(
+        MessageParams(
+          MessageType.Warning,
+          I18n.format("couldNotCheckDocumentPleaseReport", document.uri, throwable.toString()),
+        ),
       )
-    this.languageServer.languageClient?.publishDiagnostics(
-      PublishDiagnosticsParams(document.uri, listOf(diagnostic)),
-    )
+    }
   }
 
   @Suppress("TooGenericExceptionCaught")

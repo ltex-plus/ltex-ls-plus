@@ -15,12 +15,12 @@ import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.ConfigurationParams
-import org.eclipse.lsp4j.Diagnostic
-import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
+import org.eclipse.lsp4j.MessageParams
+import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.Range
@@ -57,10 +57,11 @@ class LtexTextDocumentServiceTest {
   }
 
   // The check runs in a task on singleThreadExecutorService, which keeps what
-  // the task throws in its future. A check that fails publishes one error
-  // diagnostic, so that a client waiting for diagnostics gets them.
+  // the task throws in its future. A check that fails publishes an empty list of
+  // diagnostics, so that a client waiting for diagnostics gets them, and shows
+  // a warning that asks for a report, once until a check succeeds.
   @Test
-  fun testCheckThatFailsPublishesErrorDiagnostic() {
+  fun testCheckThatFailsShowsWarning() {
     val server = LtexLanguageServer()
     val client = MockLtexLanguageClient()
     server.connect(clientWhoseConfigurationThrows(client, StackOverflowError()))
@@ -72,24 +73,36 @@ class LtexTextDocumentServiceTest {
     assertEquals(1, client.publishDiagnosticsParamsList.size)
     val params: PublishDiagnosticsParams = client.publishDiagnosticsParamsList[0]
     assertEquals(document.uri, params.uri)
-    assertEquals(1, params.diagnostics.size)
-    val diagnostic: Diagnostic = params.diagnostics[0]
-    assertEquals(DiagnosticSeverity.Error, diagnostic.severity)
-    assertEquals("LTeX", diagnostic.source)
-    assertEquals(Range(Position(0, 0), Position(0, 0)), diagnostic.range)
+    assertEquals(emptyList(), params.diagnostics)
+
+    assertEquals(1, client.showMessageParamsList.size)
+    val messageParams: MessageParams = client.showMessageParamsList[0]
+    assertEquals(MessageType.Warning, messageParams.type)
     assertEquals(
-      "Could not check this document: java.lang.StackOverflowError",
-      diagnostic.message.left,
+      "Could not check 'untitled:test.md': java.lang.StackOverflowError. Please report this at " +
+        "https://github.com/ltex-plus/ltex-ls-plus/issues, with the server log.",
+      messageParams.message,
     )
 
-    // ltex-cli-plus then asks for the code actions of each diagnostic before it
-    // prints it. They run the check again, which fails again, and the answer is
-    // no code actions rather than an error.
+    // The next check, after an edit, fails again: it publishes diagnostics
+    // again, but shows no second warning.
+    server.ltexTextDocumentService.didChange(
+      DidChangeTextDocumentParams(
+        VersionedTextDocumentIdentifier(document.uri, 2),
+        listOf(TextDocumentContentChangeEvent("This is another test.\n")),
+      ),
+    )
+    server.singleThreadExecutorService.submit(Runnable {}).get()
+    assertEquals(2, client.publishDiagnosticsParamsList.size)
+    assertEquals(1, client.showMessageParamsList.size)
+
+    // ltex-cli-plus asks for code actions. They run the check again, which
+    // fails again, and the answer is no code actions rather than an error.
     val codeActionParams =
       CodeActionParams(
         TextDocumentIdentifier(document.uri),
-        diagnostic.range,
-        CodeActionContext(listOf(diagnostic)),
+        Range(Position(0, 0), Position(0, 4)),
+        CodeActionContext(emptyList()),
       )
     assertEquals(emptyList(), server.ltexTextDocumentService.codeAction(codeActionParams).get())
   }
