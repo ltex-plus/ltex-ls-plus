@@ -745,7 +745,15 @@ class DocumentChecker(
     if (run.size == 1) {
       val paragraph: AnnotatedTextFragment = run[0]
       val result: FragmentCheck = checkAnnotatedTextFragmentRelative(paragraph, null)
-      if (result is FragmentCheck.Checked) cacheParagraph(document.uri, paragraph, result.matches)
+      // A paragraph rejected as too long (413) is cached as one without
+      // mistakes: it would be rejected again on every check, and the user would
+      // get the message again after every change.
+      val isTooLong: Boolean =
+        (result as? FragmentCheck.Rejected)?.statusCode ==
+          LanguageToolHttpServerRejectedException.STATUS_CODE_TOO_LONG
+      if ((result is FragmentCheck.Checked) || isTooLong) {
+        cacheParagraph(document.uri, paragraph, result.matches)
+      }
       annotatedTextFragments.add(paragraph)
       matches.addAll(shiftMatchesToAbsolute(result.matches, paragraph.codeFragment, null))
       return
@@ -919,8 +927,9 @@ class DocumentChecker(
       if (it.type == TextPart.Type.FAKE_CONTENT) 0 else it.part.length
     }
 
-  // The result of one request to LanguageTool. Only a Checked result is cached:
-  // a text that was rejected or not sent is sent again on the next check.
+  // The result of one request to LanguageTool. Only a Checked result is cached,
+  // and a paragraph rejected as too long: a text that was rejected or not sent
+  // is sent again on the next check.
   private sealed interface FragmentCheck {
     val matches: List<LanguageToolRuleMatch>
       get() = emptyList()
