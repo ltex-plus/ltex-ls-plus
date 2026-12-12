@@ -11,6 +11,7 @@ package org.bsplines.ltexls.server
 import com.sun.net.httpserver.HttpServer
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
+import org.bsplines.ltexls.parsing.CachedFragment
 import org.bsplines.ltexls.parsing.FragmentCache
 import org.bsplines.ltexls.settings.Settings
 import org.bsplines.ltexls.settings.SettingsManager
@@ -46,6 +47,29 @@ class DocumentCheckerCacheTest {
       )
     }
     assertEquals(first.first.size, second.first.size)
+  }
+
+  // Paragraphs are batched into one request only while the text sent fits within
+  // maxRequestSize, and the text sent includes the labels appended after each
+  // paragraph. Counting the plain text alone made a batch of paragraphs with
+  // formulas exceed the limit, which LanguageTool Premium rejected with HTTP 413.
+  @Test
+  fun testMissRunCountsAppendedLabels() {
+    val code =
+      "The speed \$v_\\text{maximum}\$ is high.\n\nThe value \$x_\\text{minimum}\$ is low.\n"
+    val paragraphs: List<AnnotatedTextFragment> = check("latex", code, 1).second
+    assertEquals(2, paragraphs.size)
+    for (paragraph: AnnotatedTextFragment in paragraphs) {
+      assertTrue(paragraph.requestLength > paragraph.annotatedText.plainText.length)
+    }
+
+    val checker: DocumentChecker = sharedChecker()
+    val uncached: List<CachedFragment?> = listOf(null, null)
+    val plainTextLength: Int = paragraphs.sumOf { it.annotatedText.plainText.length }
+    val requestLength: Int = paragraphs.sumOf { it.requestLength }
+
+    assertEquals(1, checker.extentOfMissRun(paragraphs, uncached, 0, plainTextLength))
+    assertEquals(2, checker.extentOfMissRun(paragraphs, uncached, 0, requestLength))
   }
 
   // A misspelled word in `\text` inside a formula is checked after the text and
