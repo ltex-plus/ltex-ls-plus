@@ -8,15 +8,18 @@
 
 package org.bsplines.ltexls.parsing
 
+import org.bsplines.ltexls.parsing.latex.LatexAnnotatedTextBuilder
+import org.bsplines.ltexls.settings.Settings
 import org.languagetool.markup.AnnotatedText
 import org.languagetool.markup.AnnotatedTextBuilder
 
 // Collects the labels of a CodeAnnotatedTextBuilder: text inside formulas, such
-// as `max` in `$v_\\text{max}$`. Between start and end, the builder adds its text
-// and markup to `builder`.
+// as `max` in `$v_\text{max}$`, and the text of inline footnotes in Org. Between
+// start and end, the builder adds its text and markup to `builder`.
 class LabelCollector {
   private val labelList = mutableListOf<AnnotatedTextFragment.Label>()
   private var fromPos = 0
+  private var isProse = false
 
   var builder: AnnotatedTextBuilder? = null
     private set
@@ -27,18 +30,67 @@ class LabelCollector {
   val isOpen: Boolean
     get() = (this.builder != null)
 
-  // Opens a label whose first character is at sourcePos.
-  fun start(sourcePos: Int) {
+  // Opens a label whose first character is at sourcePos. A label with isProse,
+  // such as the text of a footnote, is checked with all rules.
+  fun start(
+    sourcePos: Int,
+    isProse: Boolean = false,
+  ) {
     this.builder = TextJoiningBuilder()
     this.fromPos = sourcePos
+    this.isProse = isProse
+  }
+
+  // Collects the labels of LaTeX math that a builder replaces as a whole, such
+  // as `$v_\text{max}$` in Markdown or Org, whose source starts at sourcePos.
+  // Math in a label, as in `\text{for all $x$}`, is numbered from dummyCounter
+  // on. Returns how many numbers that used.
+  fun addLatexMath(
+    mathCode: String,
+    sourcePos: Int,
+    settings: Settings,
+    dummyCounter: Int,
+  ): Int {
+    val latexBuilder = LatexAnnotatedTextBuilder("latex")
+    latexBuilder.setSettings(settings)
+    latexBuilder.dummyCounter = dummyCounter
+    latexBuilder.addCode(mathCode).build()
+    var usedNumbers = 0
+
+    for (label: AnnotatedTextFragment.Label in latexBuilder.labels) {
+      this.labelList.add(label.shifted(sourcePos))
+      usedNumbers +=
+        DummyGenerator.NUMBERED_DUMMY_REGEX.findAll(label.annotatedText.plainText).count()
+    }
+
+    return usedNumbers
+  }
+
+  // Adds a label of plain text whose source starts at sourcePos, such as `high`
+  // in the Org superscript `x^{high}`. Text with no letter adds none, as there is
+  // nothing in it to check.
+  fun addPlainText(
+    text: String,
+    sourcePos: Int,
+  ) {
+    if (text.none { it.isLetter() }) return
+    this.labelList.add(
+      AnnotatedTextFragment.Label(sourcePos, AnnotatedTextBuilder().addText(text).build()),
+    )
   }
 
   // Closes the label. A label with no plain text other than whitespace is dropped.
+  // The labels of formulas inside it were added while it was open; it goes
+  // before them, so that the labels stay in document order.
   fun end() {
     val labelText: AnnotatedText = this.builder?.build() ?: return
     this.builder = null
     if (labelText.plainText.isNotBlank()) {
-      this.labelList.add(AnnotatedTextFragment.Label(this.fromPos, labelText))
+      val index: Int = this.labelList.indexOfFirst { it.fromPos >= this.fromPos }
+      this.labelList.add(
+        if (index < 0) this.labelList.size else index,
+        AnnotatedTextFragment.Label(this.fromPos, labelText, this.isProse),
+      )
     }
   }
 

@@ -8,8 +8,11 @@
 
 package org.bsplines.ltexls.parsing.org
 
+import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
+import org.bsplines.ltexls.settings.Settings
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 @Suppress("LargeClass")
 class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
@@ -621,6 +624,81 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     assertPlainText(
       "This is a test: \\entityone, \\entitytwo{}.\n",
       "This is a test: Dummy0, Dummy1.\n",
+    )
+  }
+
+  // The text in `\text{...}` of a LaTeX fragment or environment is a label.
+  @Test
+  fun testLatexTextIsLabel() {
+    val code =
+      "The speed \$v_\\text{max}\$ and \\(w_\\text{min}\\) are high.\n\n" +
+        "\\begin{equation}\nf = 1 \\quad \\text{for all}\n\\end{equation}\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("org")
+    builder.setSettings(Settings())
+    assertEquals(
+      "The speed Dummy0 and Dummy1 are high.\n\n\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf("max", "min", "for all"),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+  }
+
+  // The text of an inline footnote is a label checked as prose; the footnote
+  // does not split the sentence. A formula in it is a placeholder in the label,
+  // and its own label follows. A footnote may be wrapped over several lines; one
+  // with no `]` before the blank line that ends its paragraph is sent as typed.
+  @Test
+  fun testInlineFootnoteIsProseLabel() {
+    val code =
+      "The lens[fn:: With a short focal length \\(f_\\text{ob}\\).] is thin, " +
+        "the mirror[fn:note: See [[https://example.org][the page]].] is not.\n" +
+        "A wrapped[fn:: footnote\nover two lines.] ends here.\n\n" +
+        "An open[fn:: footnote\n\nends here.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("org")
+    builder.setSettings(Settings())
+    assertEquals(
+      "The lens is thin, the mirror is not.\nA wrapped ends here.\n\n" +
+        "An open[fn:: footnote\n\nends here.\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf(
+        "With a short focal length Dummy0.",
+        "ob",
+        "See the page.",
+        "footnote\nover two lines.",
+      ),
+      builder.labels.map { it.annotatedText.plainText },
+    )
+    assertEquals(
+      listOf(
+        "With a short focal length \\(f_\\text{ob}\\).",
+        "ob",
+        "See [[https://example.org][the page]].",
+        "footnote\nover two lines.",
+      ),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+    assertEquals(listOf(true, false, true, true), builder.labels.map { it.isProse })
+  }
+
+  // A word with a subscript or superscript in braces is one placeholder, and the
+  // text in the braces is a label. Text with no letter adds no label. Without
+  // braces, the text stays as typed.
+  @Test
+  fun testBracedScriptsAreLabels() {
+    val code = "Water is H_{2}O, x^{high} and x_{a}^{b}, not v_max.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("org")
+    builder.setSettings(Settings())
+    assertEquals(
+      "Water is Dummy0, Dummy1 and Dummy2, not v_max.\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf("high", "a", "b"),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
     )
   }
 

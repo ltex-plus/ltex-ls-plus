@@ -8,8 +8,11 @@
 
 package org.bsplines.ltexls.parsing.typst
 
+import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
+import org.bsplines.ltexls.settings.Settings
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class TypstAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("typst") {
   @Test
@@ -120,6 +123,23 @@ class TypstAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("typst") {
     )
   }
 
+  // A formula is one placeholder, and a string in it is a label. A `$` that
+  // closes a formula does not start one.
+  @Test
+  fun testMathStringsAreLabels() {
+    val code = "The speed \$v_\"max\" = 3\$ is high, and \$ f = 1 \"for all\" x \$ holds.\n"
+    val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("typst")
+    builder.setSettings(Settings())
+    assertEquals(
+      "The speed Dummy0 is high, and Dummy1 holds.\n",
+      builder.addCode(code).build().plainText,
+    )
+    assertEquals(
+      listOf("max", "for all"),
+      builder.labels.map { code.substring(it.fromPos, it.toPos) },
+    )
+  }
+
   @Test
   fun testMathMode() {
     assertPlainText(
@@ -147,15 +167,15 @@ class TypstAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("typst") {
       """.trimIndent(),
       """
       This is the math mode Dummy0 in Typst.
-      This is also math exercice in Typst.
+      This is also math Dummy1 in Typst.
       This is the multi line math mode
-      
+      Dummy2
       in Typst.
-      This is the end at time Dummy1.
-      At time end maybe I go home.
+      This is the end at time Dummy3.
+      At time Dummy4 I go home.
       
       Text is important.
-      if or if
+      Dummy5
       More text for this test.
       """.trimIndent(),
     )

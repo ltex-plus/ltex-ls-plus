@@ -25,7 +25,17 @@ class OrgAnnotatedTextBuilder(
   private val closingLineStartStack = ArrayDeque<Int>()
   private val objectTypeStack = ArrayDeque<ObjectType>()
 
+  // Position of the `]` that closes the open inline footnote, or -1.
+  private var inlineFootnoteEnd = -1
+
   override fun processCharacter() {
+    if (this.pos == this.inlineFootnoteEnd) {
+      this.inlineFootnoteEnd = -1
+      this.labelCollector.end()
+      addMarkup(this.curString)
+      return
+    }
+
     if (this.isStartOfLine) {
       processWhitespaceAtStartOfLine()
       if (this.pos >= this.code.length) return
@@ -214,6 +224,69 @@ class OrgAnnotatedTextBuilder(
     return elementFound
   }
 
+  // A LaTeX fragment, such as `$v_\text{max}$`, is one placeholder; the text in
+  // its `\text{...}` is checked as a label.
+  private fun addLatexFragment(fragment: String) {
+    addLatexMathLabels(fragment)
+    addMarkup(fragment, generateDummy())
+  }
+
+  private fun addLatexMathLabels(mathCode: String) {
+    this.dummyCounter +=
+      this.labelCollector.addLatexMath(mathCode, this.sourcePos, this.settings, this.dummyCounter)
+  }
+
+  // The text of an inline footnote, as in `[fn:: text]` or `[fn:name: text]`, is
+  // checked as a label, with all rules, so that it does not split the sentence.
+  // Returns false if this is no inline footnote that closes in its paragraph.
+  private fun startInlineFootnote(): Boolean {
+    if (this.labelCollector.isOpen) return false
+    val start: MatchResult = matchFromPosition(INLINE_FOOTNOTE_START_REGEX) ?: return false
+    val end: Int = findInlineFootnoteEnd(this.pos + start.value.length) ?: return false
+    addMarkup(start.value)
+    this.labelCollector.start(this.sourcePos, isProse = true)
+    this.inlineFootnoteEnd = end
+    return true
+  }
+
+  // Position of the `]` that closes an inline footnote whose text starts at
+  // start, or null if its paragraph ends first. As in Org, the footnote may
+  // continue on the next lines, as when it is wrapped, up to a blank line or a
+  // headline. Brackets inside it, as in a link, are paired.
+  private fun findInlineFootnoteEnd(start: Int): Int? {
+    var depth = 0
+
+    for (i: Int in start until this.code.length) {
+      when (this.code[i]) {
+        '[' -> depth++
+        ']' -> if (depth == 0) return i else depth--
+        '\n' -> if (isParagraphEnd(i + 1)) return null
+      }
+    }
+
+    return null
+  }
+
+  // Whether a blank line or a headline, which ends a paragraph, starts at pos.
+  private fun isParagraphEnd(pos: Int): Boolean =
+    PARAGRAPH_END_REGEX
+      .toPattern()
+      .matcher(this.code)
+      .region(pos, this.code.length)
+      .lookingAt()
+
+  // A word with a subscript or superscript in braces, such as `H_{2}O` or
+  // `x^{high}`, is one placeholder, and the text in each pair of braces is a
+  // label. Without braces, as in `v_max`, the word stays text, as before.
+  private fun addScriptWord(word: String) {
+    for (script: MatchResult in SCRIPT_REGEX.findAll(word)) {
+      val scriptText: MatchGroup = script.groups[1] ?: continue
+      this.labelCollector.addPlainText(scriptText.value, this.sourcePos + scriptText.range.first)
+    }
+
+    addMarkup(word, generateDummy())
+  }
+
   // Org treats an opening line as a block, drawer or environment only if its closing line
   // follows before the next headline and inside the enclosing element. Otherwise the opening
   // line is an ordinary line, and the lines after it are parsed as usual.
@@ -230,8 +303,13 @@ class OrgAnnotatedTextBuilder(
       addMarkup(openingLine)
     } else if (closingLineStart == lineStart) {
       // A LaTeX environment that closes on its opening line.
-      addMarkup(this.code.substring(this.pos, findLineEnd(this.pos)))
+      val environment: String = this.code.substring(this.pos, findLineEnd(this.pos))
+      if (elementType == ElementType.LatexEnvironment) addLatexMathLabels(environment)
+      addMarkup(environment)
     } else {
+      if (elementType == ElementType.LatexEnvironment) {
+        addLatexMathLabels(this.code.substring(this.pos, findLineEnd(closingLineStart)))
+      }
       this.elementTypeStack.addLast(elementType)
       this.closingLineStartStack.addLast(closingLineStart)
       addMarkup(openingLine)
@@ -303,27 +381,29 @@ class OrgAnnotatedTextBuilder(
       popObjectType()
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX1)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX2)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX3)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX4)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (
       (this.isStartOfLine || (this.code[this.pos - 1] != '$')) &&
       (matchFromPosition(LATEX_FRAGMENT_REGEX5)?.also { matchResult = it } != null)
     ) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (
       (this.isStartOfLine || (this.code[this.pos - 1] != '$')) &&
       (matchFromPosition(LATEX_FRAGMENT_REGEX6)?.also { matchResult = it } != null)
     ) {
-      addMarkup(matchResult?.value, generateDummy())
+      addLatexFragment(matchResult?.value ?: "")
     } else if (matchFromPosition(EXPORT_SNIPPET_REGEX)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(FOOTNOTE_REFERENCE_REGEX1)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
+    } else if (startInlineFootnote()) {
+      // The footnote's text follows as a label.
     } else if (matchFromPosition(FOOTNOTE_REFERENCE_REGEX2)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(INLINE_BABEL_CALL_REGEX)?.also { matchResult = it } != null) {
@@ -392,6 +472,11 @@ class OrgAnnotatedTextBuilder(
     ) {
       this.objectTypeStack.add(ObjectType.RegularLinkDescription)
       addMarkup(matchResult?.value)
+    } else if (
+      (this.isStartOfLine || !this.code[this.pos - 1].isLetterOrDigit()) &&
+      (matchFromPosition(SCRIPT_WORD_REGEX)?.also { matchResult = it } != null)
+    ) {
+      addScriptWord(matchResult?.value ?: "")
     } else if (
       (matchInlineStartFromPosition(TEXT_MARKUP_MARKER_REGEX)?.also { matchResult = it } != null) ||
       (matchInlineEndFromPosition(TEXT_MARKUP_MARKER_REGEX)?.also { matchResult = it } != null)
@@ -834,6 +919,16 @@ class OrgAnnotatedTextBuilder(
     private val FOOTNOTE_REFERENCE_REGEX1 =
       Regex(
         "^\\[fn:[-0-9A-Z_a-z]*]",
+        RegexOption.IGNORE_CASE,
+      )
+    private val SCRIPT_WORD_REGEX =
+      Regex("^[\\p{L}\\p{N}]+(?:[_^]\\{[^{}\r\n]*}[\\p{L}\\p{N}]*)+")
+    private val SCRIPT_REGEX = Regex("[_^]\\{([^{}\r\n]*)}")
+
+    private val PARAGRAPH_END_REGEX = Regex("[ \t]*(?:\r?\n|$)|\\*+ ")
+    private val INLINE_FOOTNOTE_START_REGEX =
+      Regex(
+        "^\\[fn:[-0-9A-Z_a-z]*:[ \t]*",
         RegexOption.IGNORE_CASE,
       )
     private val FOOTNOTE_REFERENCE_REGEX2 =
