@@ -180,8 +180,8 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
     )
     assertPlainText(
       """
-      This is a test: ${"$"}E = mc^2
-      $.
+      This is a test: ${"$"}E =
+      mc^2$.
       The book is $3, not $5.
 
       """.trimIndent(),
@@ -189,12 +189,16 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
     )
     // Math spans a CRLF line break as it spans an LF one.
     assertPlainText(
-      "This is a test: ${"$"}E = mc^2\r\n$.\r\nThe book is $3, not $5.\r\n",
+      "This is a test: ${"$"}E =\r\nmc^2$.\r\nThe book is $3, not $5.\r\n",
       "This is a test: Dummy0. The book is $3, not $5.\n",
     )
     assertPlainText(
-      "Interesting: $1 \$2 3$.\n",
+      "Interesting: $1 \\$2 3$.\n",
       "Interesting: Dummy0.\n",
+    )
+    assertPlainText(
+      "Interesting: $1 $2 3$.\n",
+      "Interesting: $1 Dummy0.\n",
     )
     assertPlainText(
       """
@@ -237,6 +241,42 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
         "Each plan includes the same features as the one before it, and more. ".repeat(180) +
         "The free plan costs $0.\n"
     assertPlainText("# Pricing\n\n$paragraph", "Pricing\n\n$paragraph")
+  }
+
+  // Inline math must not contain a "$" that is not escaped, as in pandoc. A
+  // price before a formula opens no math, so the text between them is checked.
+  @Test
+  fun testPricesBeforeInlineMath() {
+    for (codeLanguageId: String in listOf("markdown", "mdx", "quarto", "rmd")) {
+      assertPlainText(
+        "The price is $9.99 and the formula is ${'$'}x$ here.\n",
+        "The price is $9.99 and the formula is Dummy0 here.\n",
+        codeLanguageId,
+      )
+      assertPlainText(
+        "From $20 to $30, see ${'$'}x = 1$.\n",
+        "From $20 to $30, see Dummy0.\n",
+        codeLanguageId,
+      )
+    }
+
+    // An escaped "$" stays inside the math, and an escaped backslash before the
+    // closing "$" does not escape it.
+    assertPlainText(
+      "Prices such as ${'$'}\\$5 + y$ and ${'$'}a\\\\$ are math.\n",
+      "Prices such as Dummy0 and Dummy1 are math.\n",
+    )
+    // A "$" that cannot close the math, because there is a space to its left,
+    // means that there is no math, as with "$a $".
+    assertPlainText(
+      "Costs $9 or ${'$'}a ${'$'}b$ here.\n",
+      "Costs $9 or ${'$'}a Dummy0 here.\n",
+    )
+    // A tab or a line break next to the inner side of a "$" counts as a space.
+    assertPlainText(
+      "Neither ${'$'}\tx$ nor ${'$'}x\n$ is math.\n",
+      "Neither ${'$'}\tx$ nor ${'$'}x ${'$'} is math.\n",
+    )
   }
 
   @Test
