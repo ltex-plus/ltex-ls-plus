@@ -39,11 +39,15 @@ class LtexMarkdownInlineMathParser(
   }
 
   override fun parse(inlineParser: LightInlineParser): Boolean {
-    if ((inlineParser.peek() == '$') && (inlineParser.peek(1) != ' ')) {
+    if (inlineParser.peek() == '$') {
       val input: BasedSequence = inlineParser.input
-      val matcher: Matcher? = inlineParser.matcher(MATH_PATTERN)
+      // The math must start at this "$". LightInlineParser.matcher would search
+      // on with find(), and when this "$" opens no math, it would take the next
+      // math in the paragraph, with the text before it.
+      val matcher: Matcher = MATH_PATTERN.matcher(input).region(inlineParser.index, input.length)
 
-      if (matcher != null) {
+      if (matcher.lookingAt()) {
+        inlineParser.index = matcher.end()
         inlineParser.flushTextNode()
         val openingMarker: BasedSequence = input.subSequence(matcher.start(), matcher.start(1))
         val closingMarker: BasedSequence = input.subSequence(matcher.end(1), matcher.end())
@@ -64,15 +68,22 @@ class LtexMarkdownInlineMathParser(
   }
 
   companion object {
-    // The math is matched with [\s\S]*?, a single character class, which
-    // java.util.regex repeats without recursion. It was (?:.|\n)*?, a group of
-    // alternatives, which takes one level of recursion per character, so a "$"
-    // that nothing closes in a paragraph of a few kilobytes overflowed the
-    // stack. Unlike ".", [\s\S] also matches "\r", so math spans a CRLF line
-    // break as it spans an LF one.
+    // Inline math follows pandoc's rule: the opening "$" must not be followed by
+    // whitespace, the closing "$" must not follow whitespace and must not be
+    // followed by a digit, and the math must not contain a "$" that is not
+    // escaped with a backslash. So the first "$" that is not escaped either
+    // closes the math or, if it cannot, means that there is no math: in
+    // "costs $9.99 and $x$", "$9.99" opens nothing, and "$x$" is math. Math in a
+    // paragraph may also be opened with "$$", as in "$$a^2 + b^2 = c^2$$".
+    //
+    // The math is matched with a possessive *+, so java.util.regex neither
+    // backtracks nor takes one level of recursion per character: a "$" that
+    // nothing closes in a long paragraph does not overflow the stack
+    // (ltex-plus/ltex-ls-plus#235).
     private val MATH_PATTERN =
       Pattern.compile(
-        "\\$([^ ]|[^ ][\\s\\S]*?[^ ])(?<!\\\\)(?:\\\${2,}|\\$(?![0-9]))",
+        "\\$\\$?((?:[^\\s$\\\\]|\\\\[\\s\\S])(?:[^$\\\\]|\\\\[\\s\\S])*+)(?<!\\s)" +
+          "(?:\\\${2,}|\\$(?![0-9]))",
       )
   }
 }
