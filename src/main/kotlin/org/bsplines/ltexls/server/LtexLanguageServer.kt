@@ -34,9 +34,11 @@ import org.eclipse.lsp4j.services.LanguageClientAware
 import org.eclipse.lsp4j.services.LanguageServer
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.eclipse.lsp4j.services.WorkspaceService
+import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.FileSystemNotFoundException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.Instant
@@ -248,11 +250,16 @@ class LtexLanguageServer :
 
   // The workspace folder that contains the document, the innermost one if
   // folders are nested, or null if none does or the URI names no local file.
+  // Paths are compared after resolving symbolic links, so a document matches its
+  // folder when the client names one of them through a link and the other by
+  // its real path. The folder is returned as the client named it.
   fun getWorkspaceFolderPath(documentUri: String): Path? {
-    val documentPath: Path = convertUriToPath(documentUri) ?: return null
+    val documentPath: Path = resolveSymbolicLinks(convertUriToPath(documentUri) ?: return null)
     return this.workspaceFolderPaths
-      .filter { documentPath.startsWith(it) }
-      .maxByOrNull { it.nameCount }
+      .map { Pair(it, resolveSymbolicLinks(it)) }
+      .filter { (_, realFolderPath: Path) -> documentPath.startsWith(realFolderPath) }
+      .maxByOrNull { (_, realFolderPath: Path) -> realFolderPath.nameCount }
+      ?.first
   }
 
   override fun shutdown(): CompletableFuture<Any> {
@@ -281,6 +288,20 @@ class LtexLanguageServer :
   companion object {
     private const val FRAGMENT_CACHE_SWEEP_INTERVAL_SECONDS = 60L
     private const val MILLIS_PER_MINUTE = 60_000L
+
+    // The path with symbolic links resolved. A document need not exist yet, so the
+    // links are resolved in the longest leading part of the path that exists, and
+    // the rest is appended; if nothing can be resolved, the path is kept.
+    @Suppress("SwallowedException")
+    private fun resolveSymbolicLinks(path: Path): Path {
+      var existingPath: Path = path
+      while (!Files.exists(existingPath)) existingPath = existingPath.parent ?: return path
+      return try {
+        existingPath.toRealPath().resolve(existingPath.relativize(path))
+      } catch (e: IOException) {
+        path
+      }
+    }
 
     // The local path a file: URI names, or null for any other URI, such as an
     // untitled: document, or one that cannot be parsed.
