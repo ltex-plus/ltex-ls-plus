@@ -290,6 +290,11 @@ data class Settings(
     // Prefix marking a setting entry as an external file path (LTeX convention).
     private const val EXTERNAL_FILE_PREFIX = ":"
 
+    // Variable that may start the path of an external file, followed by "/" or
+    // "\": the workspace folder that contains the document. See
+    // resolveExternalFilePath.
+    private const val WORKSPACE_FOLDER_VARIABLE = "\${workspaceFolder}"
+
     // Prefix marking a setting entry as a removal (LTeX convention): "-x" deletes a
     // previously added "x". Applied uniformly to inline entries and to the lines of
     // an expanded external file, in order, so a "-x" from either source can cancel
@@ -297,7 +302,7 @@ data class Settings(
     private const val REMOVE_PREFIX = "-"
 
     // workspaceFolderPath is the workspace folder that contains the document, if
-    // any; a relative ":" external file is resolved against it (see
+    // any; "${workspaceFolder}" in a ":" external file stands for it (see
     // resolveExternalFilePath).
     @Suppress("LongMethod")
     fun fromJson(
@@ -690,6 +695,8 @@ data class Settings(
     // the file does not exist yet — the quick fix creates it on write), then feeds
     // each trimmed, non-empty line of an existing file to `consume`. The file is
     // found by resolveExternalFilePath, as the quick fix finds the one it writes.
+    // A file starting with "${workspaceFolder}" is skipped when no workspace
+    // folder contains the document.
     private fun recordAndReadExternalFile(
       entry: String,
       language: String,
@@ -700,7 +707,13 @@ data class Settings(
       val filePath: String = entry.substring(EXTERNAL_FILE_PREFIX.length)
       if (!fileAccumulator.containsKey(language)) fileAccumulator[language] = filePath
 
-      val path: Path = resolveExternalFilePath(filePath, workspaceFolderPath)
+      val path: Path? = resolveExternalFilePath(filePath, workspaceFolderPath)
+
+      if (path == null) {
+        Logging.LOGGER.info(I18n.format("noWorkspaceFolderForExternalFile", filePath))
+        return
+      }
+
       if (!Files.exists(path)) return
 
       FileIo.readFile(path)?.lines()?.forEach { line: String ->
@@ -711,23 +724,34 @@ data class Settings(
 
     /**
      * Resolves an external setting file, as listed after the ":", to the file to
-     * read or write. A leading "~" is expanded to the home directory. A relative
-     * path is resolved against `workspaceFolderPath`, the workspace folder that
-     * contains the document, so that one entry in the user settings reaches a
-     * file that each project keeps; without such a folder, it stays relative to
-     * the server's working directory. A path with a root is kept as it is: an
-     * absolute path, and on Windows a path such as "\dir\file" or "/dir/file",
-     * which names a file on the drive of the working directory.
+     * read or write. A leading "~" is expanded to the home directory. A leading
+     * "${workspaceFolder}", followed by "/" or "\" or nothing, stands for
+     * `workspaceFolderPath`, the workspace folder that contains the document, so
+     * that one entry in the user settings reaches a file that each project keeps.
+     * Returns null for such a path when no workspace folder contains the
+     * document. Any other path is used as written: an absolute path as it is, and
+     * a relative path relative to the server's working directory, as before.
      */
     fun resolveExternalFilePath(
       filePath: String,
       workspaceFolderPath: Path?,
-    ): Path {
-      val path: Path = Paths.get(FileIo.normalizePath(filePath))
-      return if ((workspaceFolderPath == null) || (path.root != null)) {
-        path
+    ): Path? {
+      val pathInWorkspaceFolder: String =
+        removeWorkspaceFolderVariable(filePath)
+          ?: return Paths.get(FileIo.normalizePath(filePath))
+      return workspaceFolderPath?.resolve(pathInWorkspaceFolder)
+    }
+
+    // The rest of the path after a leading "${workspaceFolder}" and the separators
+    // after it, or null if the path does not start with the variable. A name that
+    // only begins with the variable, such as "${workspaceFolder}x", is not one.
+    private fun removeWorkspaceFolderVariable(filePath: String): String? {
+      if (!filePath.startsWith(WORKSPACE_FOLDER_VARIABLE)) return null
+      val rest: String = filePath.substring(WORKSPACE_FOLDER_VARIABLE.length)
+      return if (rest.isEmpty() || (rest[0] == '/') || (rest[0] == '\\')) {
+        rest.trimStart('/', '\\')
       } else {
-        workspaceFolderPath.resolve(path)
+        null
       }
     }
 

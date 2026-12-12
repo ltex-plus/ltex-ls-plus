@@ -61,16 +61,17 @@ class SettingsTest {
   }
 
   @Test
-  fun testRelativeExternalFileIsResolvedAgainstWorkspaceFolder() {
+  fun testWorkspaceFolderVariableInExternalFile() {
     val workspaceFolder: Path = Files.createTempDirectory("ltex-workspace-")
 
     try {
-      val filePath = ".vscode/ltex.dictionary.en-US.txt"
-      Files.createDirectory(workspaceFolder.resolve(".vscode"))
-      Files.writeString(workspaceFolder.resolve(filePath), "qwertyworkspaceword\n")
+      val filePath = "$WORKSPACE_FOLDER/.ltex/dictionary.txt"
+      Files.createDirectory(workspaceFolder.resolve(".ltex"))
+      Files.writeString(workspaceFolder.resolve(".ltex/dictionary.txt"), "qwertyworkspaceword\n")
 
       val entries = JsonArray()
       entries.add(":$filePath")
+      entries.add("inlineword")
       val dictionary = JsonObject()
       dictionary.add("en-US", entries)
       val jsonSettings = JsonObject()
@@ -79,13 +80,13 @@ class SettingsTest {
       // The file is read from the document's workspace folder, and recorded as
       // listed, so that the quick fix resolves it the same way to write it.
       val resolved = Settings.fromJson(jsonSettings, null, true, workspaceFolder)
-      assertEquals(setOf("qwertyworkspaceword"), resolved.dictionary)
+      assertEquals(setOf("qwertyworkspaceword", "inlineword"), resolved.dictionary)
       assertEquals(filePath, resolved.firstExternalSettingFile("dictionary", "en-US"))
 
-      // Without a workspace folder, the path stays relative to the server's
-      // working directory, as before, and the project's file is not read.
+      // Without a workspace folder that contains the document, the file is
+      // skipped, and the rest of the setting still applies.
       val unresolved = Settings.fromJson(jsonSettings, null, true)
-      assertFalse(unresolved.dictionary.contains("qwertyworkspaceword"))
+      assertEquals(setOf("inlineword"), unresolved.dictionary)
       assertEquals(filePath, unresolved.firstExternalSettingFile("dictionary", "en-US"))
     } finally {
       workspaceFolder.toFile().deleteRecursively()
@@ -98,9 +99,40 @@ class SettingsTest {
     val absoluteFile: File = File.createTempFile("ltex-dict-", ".txt")
 
     try {
-      // A relative path, with "/" as separator on every platform.
+      // "${workspaceFolder}" is the workspace folder that contains the document,
+      // followed by "/" on every platform, or by "\" on Windows.
+      val fileInFolder: Path = workspaceFolder.resolve("sub").resolve("dictionary.txt")
       assertEquals(
-        workspaceFolder.resolve("sub").resolve("dictionary.txt"),
+        fileInFolder,
+        Settings.resolveExternalFilePath("$WORKSPACE_FOLDER/sub/dictionary.txt", workspaceFolder),
+      )
+      if (File.separatorChar == '\\') {
+        assertEquals(
+          fileInFolder,
+          Settings.resolveExternalFilePath(
+            "$WORKSPACE_FOLDER\\sub\\dictionary.txt",
+            workspaceFolder,
+          ),
+        )
+      }
+      assertEquals(
+        workspaceFolder,
+        Settings.resolveExternalFilePath(WORKSPACE_FOLDER, workspaceFolder),
+      )
+
+      // Without such a folder, the path names no file.
+      assertNull(Settings.resolveExternalFilePath("$WORKSPACE_FOLDER/sub/dictionary.txt", null))
+
+      // The variable counts only as a whole path component.
+      assertEquals(
+        Paths.get("${WORKSPACE_FOLDER}x", "dictionary.txt"),
+        Settings.resolveExternalFilePath("${WORKSPACE_FOLDER}x/dictionary.txt", workspaceFolder),
+      )
+
+      // A relative path stays relative to the server's working directory, with or
+      // without a workspace folder, as before.
+      assertEquals(
+        Paths.get("sub", "dictionary.txt"),
         Settings.resolveExternalFilePath("sub/dictionary.txt", workspaceFolder),
       )
       assertEquals(
@@ -112,13 +144,6 @@ class SettingsTest {
       assertEquals(
         absoluteFile.toPath(),
         Settings.resolveExternalFilePath(absoluteFile.absolutePath, workspaceFolder),
-      )
-
-      // So is a path with a root, which on Windows has no drive letter and names
-      // a file on the drive of the working directory, as before.
-      assertEquals(
-        Paths.get("/dictionary.txt"),
-        Settings.resolveExternalFilePath("/dictionary.txt", workspaceFolder),
       )
 
       // "~" is the home directory, with or without a workspace folder.
@@ -482,6 +507,8 @@ class SettingsTest {
   }
 
   companion object {
+    private const val WORKSPACE_FOLDER = "\${workspaceFolder}"
+
     private fun compareSettings(
       settings: Settings,
       otherSettings: Settings,

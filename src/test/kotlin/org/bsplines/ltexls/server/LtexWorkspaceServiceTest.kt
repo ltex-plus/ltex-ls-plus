@@ -235,12 +235,13 @@ class LtexWorkspaceServiceTest {
     }
   }
 
-  // A relative external file is the one in the workspace folder that contains the
-  // document, for reading it and for the quick fix that writes to it. The
-  // settings the quick fix finds are those of the last check, here of a document
-  // in the other folder, so the command must resolve the file from its own URI.
+  // A "${workspaceFolder}" external file is the one in the workspace folder that
+  // contains the document, for reading it and for the quick fix that writes to it.
+  // The settings the quick fix finds are those of the last check, here of a
+  // document in the other folder, so the command must resolve the file from its
+  // own URI.
   @Test
-  fun testRelativeExternalFileFollowsTheDocumentsWorkspaceFolder() {
+  fun testWorkspaceFolderFileFollowsTheDocumentsWorkspaceFolder() {
     val root: Path = Files.createTempDirectory("ltex-workspace-")
 
     try {
@@ -249,7 +250,8 @@ class LtexWorkspaceServiceTest {
       Files.writeString(folderA.resolve("dictionary.txt"), "qwertyunknown\n")
 
       val server: LtexLanguageServer = initializeServer(listOf(folderA, folderB))
-      server.connect(MockLtexLanguageClient(buildSettings("dictionary", ":dictionary.txt")))
+      val settings: JsonObject = buildSettings("dictionary", ":\${workspaceFolder}/dictionary.txt")
+      server.connect(MockLtexLanguageClient(settings))
       val documentA: LtexTextDocumentItem = createDocument(server, folderA)
       val documentB: LtexTextDocumentItem = createDocument(server, folderB)
 

@@ -68,9 +68,10 @@ class LtexWorkspaceService(
   override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
   }
 
-  // The server advertises workspace folder change notifications. A relative ":"
-  // external file is resolved against the folder that contains the document, so
-  // in server-managed mode a change can change which file a document reads.
+  // The server advertises workspace folder change notifications.
+  // "${workspaceFolder}" in a ":" external file stands for the folder that
+  // contains the document, so in server-managed mode a change can change which
+  // file a document reads.
   override fun didChangeWorkspaceFolders(params: DidChangeWorkspaceFoldersParams) {
     val event: WorkspaceFoldersChangeEvent = params.event ?: return
     this.languageServer.changeWorkspaceFolders(event.added.orEmpty(), event.removed.orEmpty())
@@ -147,8 +148,9 @@ class LtexWorkspaceService(
       arguments.get(argumentKey)?.takeIf { it.isJsonObject }?.asJsonObject
         ?: return failCommand(I18n.format("invalidCommandArguments", commandName))
     val settings = this.languageServer.settingsManager.settings
-    // A relative file is resolved as the check of the document resolved it when
-    // reading it: against the workspace folder that contains the document.
+    // A file starting with "${workspaceFolder}" is resolved as the check of the
+    // document resolved it when reading it: in the workspace folder that contains
+    // the document.
     val workspaceFolderPath: Path? =
       arguments
         .get("uri")
@@ -162,15 +164,17 @@ class LtexWorkspaceService(
       val entries: List<String> =
         stringArray(element)
           ?: return failCommand(I18n.format("invalidCommandArguments", commandName))
-      val filePath: String? = settings.firstExternalSettingFile(settingName, language)
+      val path: Path? =
+        settings
+          .firstExternalSettingFile(settingName, language)
+          ?.let { Settings.resolveExternalFilePath(it, workspaceFolderPath) }
 
-      if (filePath == null) {
+      if (path == null) {
         languageWithoutExternalFile = language
         Logging.LOGGER.warning(I18n.format("noExternalFileForSetting", settingName, language))
         continue
       }
 
-      val path: Path = Settings.resolveExternalFilePath(filePath, workspaceFolderPath)
       if (appendEntriesToExternalFile(path, entries)) appendedAny = true
     }
 
