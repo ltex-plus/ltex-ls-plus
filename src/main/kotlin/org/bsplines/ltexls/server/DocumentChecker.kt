@@ -643,8 +643,11 @@ class DocumentChecker(
   }
 
   // Exclusive end index of the maximal run of contiguous cache misses starting at
-  // `start`, bounded so the run's total plain-text length stays within
-  // maxRequestSize. The first paragraph always joins even if it alone exceeds the
+  // `start`, bounded so the run's total request length stays within maxRequestSize. The
+  // request length counts the labels that are appended to each paragraph's text
+  // (AnnotatedTextFragment.requestLength): counting the plain text alone let a run of
+  // paragraphs with formulas exceed the limit, and LanguageTool Premium rejected it with
+  // HTTP 413. The first paragraph always joins even if it alone exceeds the
   // cap (a paragraph is never split across requests): it is sent as-is. The local
   // Java backend has no size limit; an HTTP backend may then reject that one
   // oversized request (logged, no diagnostics for that paragraph this check),
@@ -652,16 +655,16 @@ class DocumentChecker(
   // than the pre-cache behavior, where one oversized document failed wholesale.
   // A >20k-char paragraph with no blank line is ~6 pages of unbroken prose, i.e.
   // effectively never real text.
-  private fun extentOfMissRun(
+  internal fun extentOfMissRun(
     paragraphs: List<AnnotatedTextFragment>,
     cached: List<CachedFragment?>,
     start: Int,
     maxRequestSize: Int,
   ): Int {
-    var runLength: Int = paragraphs[start].annotatedText.plainText.length
+    var runLength: Int = paragraphs[start].requestLength
     var end: Int = start + 1
     while ((end < paragraphs.size) && (cached[end] == null)) {
-      val nextLength: Int = paragraphs[end].annotatedText.plainText.length
+      val nextLength: Int = paragraphs[end].requestLength
       if ((runLength + nextLength) > maxRequestSize) break
       runLength += nextLength
       end++
