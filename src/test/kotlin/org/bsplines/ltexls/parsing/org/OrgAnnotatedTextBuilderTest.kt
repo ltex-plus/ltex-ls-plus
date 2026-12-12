@@ -9,6 +9,7 @@
 package org.bsplines.ltexls.parsing.org
 
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
+import org.bsplines.ltexls.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -676,6 +677,23 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     assertNoMath("Letter after \$a\$x.\n", "\$a\$x")
     assertNoMath("Costs \$\$ and more.\n", "\$\$ and")
     assertNoMath("SO\$^2- here, never closed. This is a sentence.\n", "SO\$^2- here")
+  }
+
+  // With ltex.dollarMath false for Org, dollars are ordinary text, and the other
+  // kinds of math stay math.
+  @Test
+  fun testDollarMathOff() {
+    val orgOff = Settings(_dollarMath = mapOf("org" to false))
+    assertPlainText(
+      "Price \$a b\$, \$\$ c \$\$ and \\(d\\) here.\n",
+      "Price \$a b\$, \$\$ c \$\$ and Dummy0 here.\n",
+      orgOff,
+    )
+    assertPlainText(
+      "Price \$a b\$, \$\$ c \$\$ and \\(d\\) here.\n",
+      "Price Dummy0, Dummy1 and Dummy2 here.\n",
+      Settings(_dollarMath = mapOf("markdown" to false)),
+    )
   }
 
   // The closing dollars must be in the element of the opening ones.

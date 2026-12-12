@@ -136,6 +136,23 @@ class SettingsTest {
     }
   }
 
+  // ltex.dollarMath maps language IDs to booleans; a language it does not list
+  // keeps dollar math.
+  @Test
+  fun testDollarMath() {
+    val dollarMath = JsonObject()
+    dollarMath.addProperty("mdx", false)
+    dollarMath.addProperty("org", true)
+    val jsonSettings = JsonObject()
+    jsonSettings.add("dollarMath", dollarMath)
+    val settings = Settings.fromJson(jsonSettings)
+
+    assertFalse(settings.isDollarMathEnabled("mdx"))
+    assertTrue(settings.isDollarMathEnabled("org"))
+    assertTrue(settings.isDollarMathEnabled("markdown"))
+    assertTrue(Settings().isDollarMathEnabled("mdx"))
+  }
+
   @Test
   fun testResolveExternalFilePath() {
     val workspaceFolder: Path = Files.createTempDirectory("ltex-workspace-")

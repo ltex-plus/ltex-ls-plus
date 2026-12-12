@@ -9,12 +9,16 @@
 package org.bsplines.ltexls.parsing.org
 
 import org.bsplines.ltexls.parsing.CharacterBasedCodeAnnotatedTextBuilder
+import org.bsplines.ltexls.settings.Settings
 
 @Suppress("TooManyFunctions")
 class OrgAnnotatedTextBuilder(
   codeLanguageId: String,
 ) : CharacterBasedCodeAnnotatedTextBuilder(codeLanguageId) {
   private var indentation = -1
+
+  // ltex.dollarMath for this language, see findDollarLatexFragmentEnd.
+  private var isDollarMathEnabled = true
   private var appendAtEndOfLine = ""
   private var itemBodyIndent = -1
   private val elementTypeStack: ArrayDeque<ElementType> = ArrayDeque(listOf(ElementType.Paragraph))
@@ -292,10 +296,16 @@ class OrgAnnotatedTextBuilder(
   // "costs $5", leaves the rest of the document as it is. The search is written as a loop rather
   // than a regular expression because java.util.regex recurses once per character on such a
   // pattern, which overflowed the stack on a long document (ltex-plus/ltex-ls-plus#235 was the
-  // same failure in Markdown). Returns the end of the math, or null if there is none.
+  // same failure in Markdown). Returns the end of the math, or null if there is none, which is
+  // always the case with ltex.dollarMath false for this language.
+  override fun setSettings(settings: Settings) {
+    super.setSettings(settings)
+    this.isDollarMathEnabled = settings.isDollarMathEnabled(this.codeLanguageId)
+  }
+
   private fun findDollarLatexFragmentEnd(): Int? {
     val start: Int = this.pos
-    if (this.code[start] != '$') return null
+    if (!this.isDollarMathEnabled || (this.code[start] != '$')) return null
 
     return if (this.code.startsWith("$$", start)) {
       findDollarsInElement("$$", start + 2)?.let { it + 2 }

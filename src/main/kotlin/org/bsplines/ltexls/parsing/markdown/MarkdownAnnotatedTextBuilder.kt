@@ -57,7 +57,7 @@ class MarkdownAnnotatedTextBuilder(
   // together.
   private val enableElispDocstringDirectives: Boolean = false,
 ) : CodeAnnotatedTextBuilder(codeLanguageId) {
-  private val parser: Parser = Parser.builder(PARSER_OPTIONS).build()
+  private var parser: Parser = Parser.builder(PARSER_OPTIONS).build()
   private var code = ""
   private var pos = 0
   private var firstCellInTableRow = false
@@ -327,6 +327,12 @@ class MarkdownAnnotatedTextBuilder(
   override fun setSettings(settings: Settings) {
     super.setSettings(settings)
 
+    // With ltex.dollarMath false for this language, the parser does not look for math between
+    // dollars, and a "$" is ordinary text.
+    if (!settings.isDollarMathEnabled(this.codeLanguageId)) {
+      this.parser = Parser.builder(PARSER_OPTIONS_WITHOUT_DOLLAR_MATH).build()
+    }
+
     for ((nodeName: String, actionString: String) in settings.markdownNodes) {
       var dummyGenerator: DummyGenerator = DummyGenerator.getInstance()
 
@@ -394,5 +400,10 @@ class MarkdownAnnotatedTextBuilder(
             YamlFrontMatterExtension.create(),
           ),
         )
+
+    private val PARSER_OPTIONS_WITHOUT_DOLLAR_MATH: DataHolder =
+      MutableDataSet(PARSER_OPTIONS)
+        .set(LtexMarkdownExtension.INLINE_MATH_PARSER, false)
+        .set(LtexMarkdownExtension.DISPLAY_MATH_PARSER, false)
   }
 }
