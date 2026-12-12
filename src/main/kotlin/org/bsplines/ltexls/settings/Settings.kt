@@ -56,6 +56,7 @@ data class Settings(
   // files (client opted out); used by the server-side quick-fix commands to know
   // where to write, through resolveExternalSettingFile, as the file was read.
   private val _externalSettingFiles: Map<String, Map<String, List<String>>>? = null,
+  private val _dollarMath: Map<String, Boolean>? = null,
 ) {
   val enabled: Set<String>
     get() = (this._enabled ?: DEFAULT_ENABLED)
@@ -110,6 +111,16 @@ data class Settings(
     get() = (this._latexEnvironments ?: mapOf())
   val markdownNodes: Map<String, String>
     get() = (this._markdownNodes ?: mapOf())
+
+  // ltex.dollarMath: language ID -> whether "$...$" and "$$...$$" are math in that language.
+  val dollarMath: Map<String, Boolean>
+    get() = (this._dollarMath ?: mapOf())
+
+  // Whether dollars may open math in documents of the given language. A language that
+  // ltex.dollarMath does not list keeps the default, true. Only the languages in which a dollar
+  // can also be ordinary text read this: Markdown (markdown, mdx, quarto, rmd) and Org.
+  fun isDollarMathEnabled(codeLanguageId: String): Boolean = this.dollarMath[codeLanguageId] ?: true
+
   val enablePickyRules: Boolean
     get() = (this._enablePickyRules ?: false)
   val motherTongueShortCode: String
@@ -405,6 +416,8 @@ data class Settings(
         convertJsonObjectToMapOfStrings(
           getSettingFromJsonAsJsonObject(jsonSettings, "markdown.nodes"),
         )
+      val dollarMath: Map<String, Boolean>? =
+        convertJsonObjectToMapOfBooleans(getSettingFromJsonAsJsonObject(jsonSettings, "dollarMath"))
       val enablePickyRules: Boolean? =
         getSettingFromJsonAsBoolean(jsonSettings, "additionalRules.enablePickyRules")
       val motherTongueShortCode: String? =
@@ -526,6 +539,7 @@ data class Settings(
         paragraphCacheTtlMinutes,
         maxRequestSize,
         externalSettingFiles,
+        dollarMath,
       )
     }
 

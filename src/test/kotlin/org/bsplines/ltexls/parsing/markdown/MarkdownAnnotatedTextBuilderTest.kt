@@ -254,4 +254,17 @@ class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown"
       Settings(_allDictionaries = mapOf(Pair("en-US", setOf("GreenTeam Penciltest")))),
     )
   }
+
+  // With ltex.dollarMath false for a language, dollars are ordinary text there,
+  // in Markdown and in its variants, and the other languages keep math.
+  @Test
+  fun testDollarMathOff() {
+    val mdxOff = Settings(_dollarMath = mapOf("mdx" to false))
+    val code = "The formula \$x\$ is here.\n\n\$\$\na^2\n\$\$\n\nEnd.\n"
+    val withMath = "The formula Dummy0 is here.\n\n\n\n\n\nEnd.\n"
+
+    assertPlainText(code, "The formula \$x\$ is here.\n\n\$\$ a^2 \$\$\n\nEnd.\n", "mdx", mdxOff)
+    assertPlainText(code, withMath, "markdown", mdxOff)
+    assertPlainText(code, withMath, "mdx")
+  }
 }

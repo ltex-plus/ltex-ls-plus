@@ -14,6 +14,9 @@
   </properties>
   <body>
     <release version="19.0.1" date="upcoming">
+      <action type="add" due-to="Andrea Alberti (@alberti42)">
+        Add the setting `ltex.dollarMath`, which turns off math between dollars for some languages: `{"mdx": false}` makes `$…$` and `$$…$$` ordinary text in MDX documents, so a project that writes prices but no formulas gets every dollar checked as text. It applies to the languages in which a dollar can also be ordinary text: `markdown`, `mdx`, `quarto`, `rmd` and `org`. A language it does not list keeps math between dollars. Other kinds of math, such as `\(…\)` in Org, are not affected. `ltex.markdown.nodes` cannot do this: it decides what happens to math the parser has found, not whether the parser looks for it.
+      </action>
       <action type="fix" due-to="Andrea Alberti (@alberti42)">
         Fix Org documents left unchecked when a `$` opens inline math that nothing closes, as in `SO$^2-` or `costs $5`, and a long text follows. The pattern that finds inline math continued across paragraphs to the next `$`, and overflowed the stack on a long document, so the whole document got no diagnostics. Math between dollars now follows Org's own rule, as Org's parser applies it: `$$` opens math that ends at the next `$$`; a single `$` opens math only if the character after it is not whitespace, `,`, `.` or `;`, and the math ends at the next `$`, which must not follow whitespace, `,` or `.` and must be followed by whitespace, punctuation or the end of the line. The closing dollars must be in the same paragraph, list item or other element as the opening ones; otherwise the dollar is checked as text. So `From $20 to $30, see $x = 1$.` has one formula, `$x = 1$`, as in Emacs.
       </action>
