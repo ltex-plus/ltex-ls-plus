@@ -302,7 +302,10 @@ class RestructuredtextAnnotatedTextBuilder(
   }
 
   companion object {
-    private val BLOCK_SEPARATOR_REGEX = Regex("^([ \t]*\r?\n)+")
+    // Possessive (++), which java.util.regex runs as a loop: a greedy
+    // repetition of a group takes one level of recursion per repetition, and
+    // overflowed the stack on some thousand blank lines in a row.
+    private val BLOCK_SEPARATOR_REGEX = Regex("^(?:[ \t]*\r?\n)++")
     private val WHITESPACE_REGEX = Regex("^[ \t]*")
 
     private val FOOTNOTE_REGEX =

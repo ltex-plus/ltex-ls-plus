@@ -163,6 +163,9 @@ class HtmlAnnotatedTextBuilder(
   }
 
   companion object {
-    private val WHITESPACE_REGEX = Regex("(?: |\r?\n)+")
+    // Possessive (++), which java.util.regex runs as a loop: a greedy
+    // repetition of a group takes one level of recursion per repetition, and
+    // overflowed the stack on a run of some thousand spaces or line breaks.
+    private val WHITESPACE_REGEX = Regex("(?: |\r?\n)++")
   }
 }

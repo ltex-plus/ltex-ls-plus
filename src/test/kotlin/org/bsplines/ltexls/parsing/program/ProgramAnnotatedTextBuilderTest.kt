@@ -460,4 +460,26 @@ class ProgramAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("") {
       "rust",
     )
   }
+
+  // Matching a block comment of a few kilobytes overflowed the stack.
+  @Test
+  fun testLongBlockComment() {
+    val line = "A line of the comment.\n"
+    assertPlainText(
+      "int x;\n/*\n" + line.repeat(5000) + "*/\nint y;\n",
+      "\n\n\n\n" + line.repeat(5000),
+      "java",
+    )
+  }
+
+  // Matching a thousand consecutive line comments overflowed the stack.
+  @Test
+  fun testManyLineComments() {
+    val line = "A line of the comment.\n"
+    assertPlainText(
+      "x = 1\n" + "# $line".repeat(20000) + "y = 2\n",
+      "\n\n\n" + line.repeat(19999) + line.trimEnd(),
+      "python",
+    )
+  }
 }
