@@ -15,6 +15,7 @@ import org.bsplines.ltexls.languagetool.DictionaryWord
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.CodeFragment
+import org.bsplines.ltexls.parsing.DummyGenerator
 import org.bsplines.ltexls.settings.SettingsManager
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
@@ -241,7 +242,9 @@ class CodeActionProvider(
         } else {
           matchedText
         }
-      if (word.isEmpty()) continue
+      // A placeholder such as `Dummy3` stands for a formula, and its number
+      // changes when the text above it changes, so it is no dictionary word.
+      if (word.isEmpty() || DummyGenerator.NUMBERED_DUMMY_REGEX.containsMatchIn(word)) continue
 
       addToMap(language, word, unknownWordsMap, unknownWordsJsonObject)
       diagnostics.add(createDiagnostic(match, document))
@@ -329,11 +332,11 @@ class CodeActionProvider(
         val sentencePatternStringBuilder = StringBuilder()
         var lastEnd = 0
 
-        for (matchResult: MatchResult in DUMMY_REGEX.findAll(sentence)) {
+        for (matchResult: MatchResult in DummyGenerator.NUMBERED_DUMMY_REGEX.findAll(sentence)) {
           sentencePatternStringBuilder.append(
             Regex.escape(sentence.substring(lastEnd, matchResult.range.first)),
           )
-          sentencePatternStringBuilder.append(DUMMY_REGEX_STRING)
+          sentencePatternStringBuilder.append(DummyGenerator.NUMBERED_DUMMY_REGEX_STRING)
           lastEnd = matchResult.range.last + 1
         }
 
@@ -452,9 +455,6 @@ class CodeActionProvider(
     private const val ADD_TO_DICTIONARY_COMMAND_NAME = "_ltex.addToDictionary"
     private const val DISABLE_RULES_COMMAND_NAME = "_ltex.disableRules"
     private const val HIDE_FALSE_POSITIVES_COMMAND_NAME = "_ltex.hideFalsePositives"
-    private const val DUMMY_REGEX_STRING =
-      "(?:Dummy|Ina|KiloTango|Jimmy-|Dummy-|Maniquí-|Maniquíes-|Atrapa-|Dummy\\+|Dummy's\\+)[0-9]+"
-    private val DUMMY_REGEX = Regex(DUMMY_REGEX_STRING)
 
     private const val MAX_NUMBER_OF_ACCEPT_SUGGESTIONS_CODE_ACTIONS = 5
 

@@ -38,6 +38,10 @@ class AnnotatedTextFragment(
     )
   }
 
+  // The markup parts that the builder replaced by numbered placeholders, such as
+  // a formula replaced by `Dummy3`, in document order.
+  val placeholders: List<Placeholder> by lazy { getPlaceholders(this.annotatedText.parts) }
+
   fun isAdditionalDictionaryEntry(word: String): Boolean =
     this.additionalDictionary.isNotEmpty() && this.additionalEntryMatcher.isEntry(word)
 
@@ -73,7 +77,50 @@ class AnnotatedTextFragment(
     }
   }
 
+  // A markup part and the plain text it was replaced by, which contains one or
+  // more placeholder words. The positions are the source range of the markup
+  // part, relative to this fragment's annotated text.
+  data class Placeholder(
+    val fromPos: Int,
+    val toPos: Int,
+    val code: String,
+    val plainText: String,
+    val words: List<String>,
+  )
+
   companion object {
+    private fun getPlaceholders(parts: List<TextPart>): List<Placeholder> {
+      val placeholders = ArrayList<Placeholder>()
+      var sourcePos = 0
+
+      for ((i: Int, part: TextPart) in parts.withIndex()) {
+        if (part.type == TextPart.Type.FAKE_CONTENT) continue
+
+        if (
+          (part.type == TextPart.Type.MARKUP) &&
+          (i + 1 < parts.size) &&
+          (parts[i + 1].type == TextPart.Type.FAKE_CONTENT)
+        ) {
+          val plainText: String = parts[i + 1].part
+          val words: List<String> =
+            DummyGenerator.NUMBERED_DUMMY_REGEX
+              .findAll(plainText)
+              .map { it.value }
+              .toList()
+
+          if (words.isNotEmpty()) {
+            placeholders.add(
+              Placeholder(sourcePos, sourcePos + part.part.length, part.part, plainText, words),
+            )
+          }
+        }
+
+        sourcePos += part.part.length
+      }
+
+      return placeholders
+    }
+
     // Maps a source position to a plain-text position by walking the parts in
     // order. A TEXT part has the same length in the source and in the plain text,
     // so a position inside it maps one to one. A MARKUP part has its own length in
