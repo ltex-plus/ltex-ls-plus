@@ -58,7 +58,7 @@ class CodeActionProvider(
     if (diagnosticSeverity == null) diagnosticSeverity = DiagnosticSeverity.Information
     diagnostic.severity = diagnosticSeverity
 
-    diagnostic.source = "LTeX"
+    diagnostic.source = DIAGNOSTIC_SOURCE
     diagnostic.message = Either.forLeft(match.message.replace(SUGGESTION_REGEX, "'$1'"))
     diagnostic.code = Either.forLeft(match.ruleId)
 
@@ -424,6 +424,7 @@ class CodeActionProvider(
   }
 
   companion object {
+    const val DIAGNOSTIC_SOURCE = "LTeX"
     val SUGGESTION_REGEX = Regex("<suggestion>(.*?)</suggestion>")
 
     private const val ACCEPT_SUGGESTIONS_CODE_ACTION_KIND =

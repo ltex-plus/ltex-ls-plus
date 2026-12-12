@@ -57,21 +57,7 @@ class LtexWorkspaceService(
         if (document.beingChecked) document.cancelCheck()
 
         this.languageServer.singleThreadExecutorService.execute {
-          var exception: Exception? = null
-
-          try {
-            document.checkAndPublishDiagnosticsWithoutCache()
-            document.raiseExceptionIfCanceled()
-          } catch (e: ExecutionException) {
-            exception = e
-          } catch (e: InterruptedException) {
-            exception = e
-          }
-
-          if (exception != null) {
-            Tools.rethrowCancellationException(exception)
-            Logging.LOGGER.warning(I18n.format(exception))
-          }
+          this.languageServer.ltexTextDocumentService.checkAndPublishDiagnostics(document)
         }
       }
   }
