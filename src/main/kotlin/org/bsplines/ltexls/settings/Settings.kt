@@ -125,6 +125,17 @@ data class Settings(
   val languageToolOrgApiKey: String
     get() = resolveEnvironmentVariableReference(this._languageToolOrgApiKey ?: "")
 
+  // True when checks go to LanguageTool Premium: the HTTP server is the Premium
+  // endpoint and both credentials are set. Without credentials, that endpoint
+  // checks like the free one (and with its 1500-character limit); with wrong
+  // ones, it answers HTTP 403 and checks nothing, so it never falls back to the
+  // free tier silently.
+  val isLanguageToolPremium: Boolean
+    get() =
+      this.languageToolOrgUsername.isNotEmpty() &&
+        this.languageToolOrgApiKey.isNotEmpty() &&
+        getUriHost(this.languageToolHttpServerUri).equals(PREMIUM_HOST, ignoreCase = true)
+
   // When true and the LanguageTool HTTP server cannot be reached (no network),
   // DocumentChecker checks the text with the bundled LanguageTool instead. See
   // LanguageToolHttpServerUnreachableException for what counts as unreachable.
@@ -617,6 +628,16 @@ data class Settings(
     // to the POSIX-portable identifier charset.
     private val ENVIRONMENT_VARIABLE_REFERENCE_REGEX: Regex =
       Regex("""^\$\{([A-Za-z_][A-Za-z0-9_]*)}$""")
+
+    private const val PREMIUM_HOST = "api.languagetoolplus.com"
+
+    // The host of a URI, or "" when the URI is empty or cannot be parsed.
+    private fun getUriHost(uri: String): String =
+      try {
+        java.net.URI(uri).host ?: ""
+      } catch (_: java.net.URISyntaxException) {
+        ""
+      }
 
     /**
      * Resolves a setting value of the form `${ENV_VAR}` to the value of that

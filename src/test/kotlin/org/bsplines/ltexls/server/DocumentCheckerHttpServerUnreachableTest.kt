@@ -9,11 +9,13 @@
 package org.bsplines.ltexls.server
 
 import com.sun.net.httpserver.HttpServer
+import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableException
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.FragmentCache
 import org.bsplines.ltexls.settings.Settings
 import org.bsplines.ltexls.settings.SettingsManager
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -55,6 +57,41 @@ class DocumentCheckerHttpServerUnreachableTest {
     val elapsedMillis: Long = System.currentTimeMillis() - start
     assertEquals(emptyList(), matches)
     assertTrue(elapsedMillis < 5_000, "check took $elapsedMillis ms")
+  }
+
+  // A Premium user who is offline. The route check runs before the text is
+  // converted, so the German text gets the placeholders of the bundled
+  // LanguageTool (`KiloTango` is used only with Premium) and is checked by it,
+  // without a request to Premium. The real Premium host is used; the route
+  // failure is passed in, since the machine running the tests is online.
+  @Test
+  fun testPremiumOfflineConvertsForBundledLanguageTool() {
+    val settings =
+      Settings(
+        _languageShortCode = "de-DE",
+        _languageToolHttpServerUri = "https://api.languagetoolplus.com",
+        _languageToolHttpServerOfflineFallback = true,
+        _languageToolOrgUsername = "user",
+        _languageToolOrgApiKey = "key",
+      )
+    val checker =
+      DocumentChecker(SettingsManager(settings), FragmentCache()) {
+        LanguageToolHttpServerUnreachableException(IOException("offline"))
+      }
+    val document =
+      LtexTextDocumentItem(
+        LtexLanguageServer(),
+        "untitled:offline.tex",
+        "latex",
+        1,
+        "Der Sensr steht bis zum Nahpunkt bei \$7\$ cm.\n",
+      )
+    val (matches, fragments) = checker.check(document)
+
+    val plainText: String = fragments.joinToString("") { it.annotatedText.plainText }
+    assertTrue(plainText.contains("Dummy0"), plainText)
+    assertEquals(listOf("GERMAN_SPELLER_RULE"), matches.map { it.ruleId }, matches.toString())
+    assertEquals(4, matches[0].fromPos)
   }
 
   @Test

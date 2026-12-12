@@ -236,7 +236,11 @@ abstract class CharacterBasedCodeAnnotatedTextBuilder(
   }
 
   open fun generateDummy(): String =
-    this.dummyGenerator.generate(this.language, this.dummyCounter++)
+    this.dummyGenerator.generate(
+      this.language,
+      this.dummyCounter++,
+      languageToolPremium = this.languageToolPremium,
+    )
 
   enum class BracketType(
     val openingBracket: String,
