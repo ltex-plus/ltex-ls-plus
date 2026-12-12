@@ -46,6 +46,22 @@ class DocumentCheckerCacheTest {
     assertEquals(first.first.size, second.first.size)
   }
 
+  // An entry of ltex.disabledRules may end in `*`, which disables every rule whose
+  // ID starts with what comes before it.
+  @Test
+  fun testDisabledRulesWithWildcard() {
+    val code = "This is qwertyunknown.\n"
+    assertTrue(check("markdown", code, 100_000).first.any { it.isUnknownWordRule() })
+
+    val checker =
+      DocumentChecker(
+        SettingsManager(Settings(_allDisabledRules = mapOf("en-US" to setOf("MORFOLOGIK_*")))),
+        FragmentCache(),
+      )
+    val document: LtexTextDocumentItem = createDocument("untitled:wildcard.md", "markdown", code)
+    assertTrue(checker.check(document).first.none { it.isUnknownWordRule() })
+  }
+
   // paragraphCacheEnabled = false disables only result reuse: nothing is stored
   // (cache stays empty) and a re-check rebuilds every fragment from scratch (no
   // === reuse). Slicing and maxRequestSize batching still run. A multi-paragraph

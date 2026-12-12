@@ -11,6 +11,7 @@ package org.bsplines.ltexls.settings
 import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolJavaInterface
+import org.bsplines.ltexls.languagetool.RuleIdPattern
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import java.util.logging.Level
@@ -102,7 +103,7 @@ class SettingsManager {
     }
 
     languageToolInterface.enableRules(this.settings.enabledRules)
-    languageToolInterface.disableRules(this.settings.disabledRules)
+    languageToolInterface.disableRules(RuleIdPattern.selectRuleIds(this.settings.disabledRules))
 
     this.languageToolInterface = languageToolInterface
   }
