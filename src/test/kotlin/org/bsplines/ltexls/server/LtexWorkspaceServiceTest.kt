@@ -24,6 +24,7 @@ import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -308,6 +309,42 @@ class LtexWorkspaceServiceTest {
       }
     } finally {
       Files.delete(root)
+    }
+  }
+
+  // A client may name the workspace folder through a symbolic link and the
+  // document by its real path, or the other way round. Creating a link can need
+  // rights that a Windows user lacks; the test then checks nothing.
+  @Suppress("SwallowedException")
+  @Test
+  fun testWorkspaceFolderReachedThroughSymbolicLink() {
+    val root: Path = Files.createTempDirectory("ltex-workspace-")
+
+    try {
+      val realFolder: Path = Files.createDirectory(root.resolve("real"))
+      val linkedFolder: Path = root.resolve("link")
+
+      try {
+        Files.createSymbolicLink(linkedFolder, realFolder)
+      } catch (e: UnsupportedOperationException) {
+        return
+      } catch (e: IOException) {
+        return
+      }
+
+      val linkedServer: LtexLanguageServer = initializeServer(listOf(linkedFolder))
+      assertEquals(
+        linkedFolder,
+        linkedServer.getWorkspaceFolderPath(fileUri(realFolder.resolve("doc.md"))),
+      )
+
+      val realServer: LtexLanguageServer = initializeServer(listOf(realFolder))
+      assertEquals(
+        realFolder,
+        realServer.getWorkspaceFolderPath(fileUri(linkedFolder.resolve("sub").resolve("doc.md"))),
+      )
+    } finally {
+      root.toFile().deleteRecursively()
     }
   }
 
