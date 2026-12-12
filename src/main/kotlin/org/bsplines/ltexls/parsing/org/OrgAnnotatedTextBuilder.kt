@@ -279,9 +279,83 @@ class OrgAnnotatedTextBuilder(
     return end
   }
 
+  // Math between dollars follows Org's rule, as org-element-latex-fragment-parser applies it
+  // (Org 10). "$$" opens math that ends at the next "$$". A single "$" opens math only if the
+  // character before it is not "$" and the one after it is not whitespace, "," "." or ";". The
+  // math then ends at the next "$", which must not follow whitespace, "," or ".", and must be
+  // followed by whitespace, the end of the line, or punctuation other than the characters in
+  // NOT_AFTER_INLINE_MATH. Otherwise the "$" opens no math: Org does not look for a later "$".
+  // Org's manual also limits the math to two line breaks, but its parser does not.
+  //
+  // The closing dollars must be in the same element as the opening ones: Org looks for them
+  // only within the paragraph, list item or other element, so a "$" that nothing closes, as in
+  // "costs $5", leaves the rest of the document as it is. The search is written as a loop rather
+  // than a regular expression because java.util.regex recurses once per character on such a
+  // pattern, which overflowed the stack on a long document (ltex-plus/ltex-ls-plus#235 was the
+  // same failure in Markdown). Returns the end of the math, or null if there is none.
+  private fun findDollarLatexFragmentEnd(): Int? {
+    val start: Int = this.pos
+    if (this.code[start] != '$') return null
+
+    return if (this.code.startsWith("$$", start)) {
+      findDollarsInElement("$$", start + 2)?.let { it + 2 }
+    } else {
+      findSingleDollarLatexFragmentEnd(start)
+    }
+  }
+
+  private fun findSingleDollarLatexFragmentEnd(start: Int): Int? {
+    if ((start > 0) && (this.code[start - 1] == '$')) return null
+    val first: Char = this.code.getOrNull(start + 1) ?: return null
+    if (first.isWhitespace() || (first in ",.;")) return null
+
+    val closing: Int = findDollarsInElement("$", start + 1) ?: return null
+    val beforeClosing: Char = this.code[closing - 1]
+    if (beforeClosing.isWhitespace() || (beforeClosing in ",.")) return null
+
+    val afterClosing: Char? = this.code.getOrNull(closing + 1)
+    val closed: Boolean = (afterClosing == null) || isAllowedAfterInlineMath(afterClosing)
+    return if (closed) closing + 1 else null
+  }
+
+  // Position of the next occurrence of `dollars` from `from` on, or null if a line in between
+  // starts a new element.
+  private fun findDollarsInElement(
+    dollars: String,
+    from: Int,
+  ): Int? {
+    var pos: Int = from
+
+    while (pos < this.code.length) {
+      val char: Char = this.code[pos]
+
+      if (this.code.startsWith(dollars, pos)) {
+        return pos
+      } else if ((char == '\n') && startsNewElement(pos + 1)) {
+        return null
+      }
+
+      pos++
+    }
+
+    return null
+  }
+
+  // Whether the line at `lineStart` starts a new element, as processStartOfLine would see it,
+  // or is blank. Text on such a line no longer belongs to the element above it.
+  private fun startsNewElement(lineStart: Int): Boolean {
+    var pos: Int = lineStart
+    while ((pos < this.code.length) && ((this.code[pos] == ' ') || (this.code[pos] == '\t'))) pos++
+    val char: Char = this.code.getOrNull(pos) ?: return true
+    if ((char == '\r') || (char == '\n')) return true
+    if ((pos == lineStart) && (matchFromPosition(HEADLINE_REGEX, pos) != null)) return true
+    return ELEMENT_START_REGEXES.any { matchFromPosition(it, pos) != null }
+  }
+
   @Suppress("ComplexMethod", "LongMethod", "NestedBlockDepth")
   private fun processCharacterInternal() {
     var matchResult: MatchResult? = null
+    var latexFragmentEnd = 0
 
     if (
       this.elementTypeStack.contains(ElementType.Headline) &&
@@ -308,18 +382,8 @@ class OrgAnnotatedTextBuilder(
       addMarkup(matchResult?.value, generateDummy())
     } else if (matchFromPosition(LATEX_FRAGMENT_REGEX3)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value, generateDummy())
-    } else if (matchFromPosition(LATEX_FRAGMENT_REGEX4)?.also { matchResult = it } != null) {
-      addMarkup(matchResult?.value, generateDummy())
-    } else if (
-      (this.isStartOfLine || (this.code[this.pos - 1] != '$')) &&
-      (matchFromPosition(LATEX_FRAGMENT_REGEX5)?.also { matchResult = it } != null)
-    ) {
-      addMarkup(matchResult?.value, generateDummy())
-    } else if (
-      (this.isStartOfLine || (this.code[this.pos - 1] != '$')) &&
-      (matchFromPosition(LATEX_FRAGMENT_REGEX6)?.also { matchResult = it } != null)
-    ) {
-      addMarkup(matchResult?.value, generateDummy())
+    } else if (findDollarLatexFragmentEnd()?.also { latexFragmentEnd = it } != null) {
+      addMarkup(this.code.substring(this.pos, latexFragmentEnd), generateDummy())
     } else if (matchFromPosition(EXPORT_SNIPPET_REGEX)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(FOOTNOTE_REFERENCE_REGEX1)?.also { matchResult = it } != null) {
@@ -809,22 +873,6 @@ class OrgAnnotatedTextBuilder(
         "^\\\\\\[[\\s\\S]*?\\\\]",
         RegexOption.IGNORE_CASE,
       )
-    private val LATEX_FRAGMENT_REGEX4 =
-      Regex(
-        "^\\$\\$[\\s\\S]*?\\$\\$",
-        RegexOption.IGNORE_CASE,
-      )
-    private val LATEX_FRAGMENT_REGEX5 =
-      Regex(
-        "^\\$[^ \t\r\n\"',.;?]\\$(?=[ \t\"'(),.;<>?\\[\\]]|\r?\n|$)",
-        RegexOption.IGNORE_CASE,
-      )
-    private val LATEX_FRAGMENT_REGEX6 =
-      Regex(
-        "^\\$[^ \t\r\n$,.;]([^\r\n$]|\r?\n)*[^ \t\r\n$,.]\\$(?=[ \t!\"'(),.;<>?\\[\\]]|\r?\n|$)",
-        RegexOption.IGNORE_CASE,
-      )
-
     private val EXPORT_SNIPPET_REGEX =
       Regex(
         "^@@[-0-9A-Za-z]+:[^\r\n]*?@@",
@@ -978,6 +1026,63 @@ class OrgAnnotatedTextBuilder(
       Regex(
         "^~",
         RegexOption.IGNORE_CASE,
+      )
+
+    // Characters that Org does not accept after the "$" that closes inline math, although they
+    // are punctuation or symbols; letters and digits are not accepted either.
+    private const val NOT_AFTER_INLINE_MATH = "$%&*+-/=_|~"
+
+    private fun isAllowedAfterInlineMath(char: Char): Boolean =
+      when {
+        char.isWhitespace() || Character.isSpaceChar(char) -> true
+        char in NOT_AFTER_INLINE_MATH -> false
+        else -> isPunctuationOrSymbol(char)
+      }
+
+    private fun isPunctuationOrSymbol(char: Char): Boolean =
+      Character.getType(char) in PUNCTUATION_AND_SYMBOL_TYPES
+
+    private val PUNCTUATION_AND_SYMBOL_TYPES: Set<Int> =
+      setOf(
+        Character.CONNECTOR_PUNCTUATION,
+        Character.DASH_PUNCTUATION,
+        Character.START_PUNCTUATION,
+        Character.END_PUNCTUATION,
+        Character.INITIAL_QUOTE_PUNCTUATION,
+        Character.FINAL_QUOTE_PUNCTUATION,
+        Character.OTHER_PUNCTUATION,
+        Character.MATH_SYMBOL,
+        Character.CURRENCY_SYMBOL,
+        Character.MODIFIER_SYMBOL,
+        Character.OTHER_SYMBOL,
+      ).mapTo(HashSet()) { it.toInt() }
+
+    // The patterns with which processStartOfLine recognizes the first line of an element, other
+    // than a headline, which it recognizes only at the start of a line.
+    private val ELEMENT_START_REGEXES: List<Regex> =
+      listOf(
+        CAPTION_PREFIX_REGEX,
+        PROSE_KEYWORD_PREFIX_REGEX,
+        AFFILIATED_KEYWORDS_REGEX,
+        BLOCK_BEGIN_REGEX,
+        BLOCK_END_REGEX,
+        DRAWER_END_REGEX,
+        DYNAMIC_BLOCK_END_REGEX,
+        DRAWER_BEGIN_REGEX,
+        DYNAMIC_BLOCK_BEGIN_REGEX,
+        FOOTNOTE_DEFINITION_REGEX,
+        RULE_TABLE_ROW_REGEX,
+        TABLE_ROW_REGEX,
+        ITEM_REGEX,
+        BABEL_CALL_REGEX,
+        CLOCK_REGEX,
+        DIARY_SEXP_REGEX,
+        PLANNING_REGEX,
+        COMMENT_REGEX,
+        FIXED_WIDTH_LINE_REGEX,
+        HORIZONTAL_RULE_REGEX,
+        KEYWORD_REGEX,
+        LATEX_ENVIRONMENT_BEGIN_REGEX,
       )
   }
 }
