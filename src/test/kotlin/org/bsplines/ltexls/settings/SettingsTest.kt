@@ -45,8 +45,8 @@ class SettingsTest {
       assertTrue(expanded.dictionary.contains("beta"))
       assertFalse(expanded.dictionary.contains(":" + dictionaryFile.absolutePath))
       assertEquals(
-        dictionaryFile.absolutePath,
-        expanded.firstExternalSettingFile("dictionary", "en-US"),
+        listOf(dictionaryFile.absolutePath),
+        expanded.externalSettingFiles("dictionary", "en-US"),
       )
 
       // Expansion off (default / editor-managed): raw ":" entry passes through
@@ -54,7 +54,7 @@ class SettingsTest {
       val notExpanded = Settings.fromJson(jsonSettings, null, false)
       assertFalse(notExpanded.dictionary.contains("alpha"))
       assertTrue(notExpanded.dictionary.contains(":" + dictionaryFile.absolutePath))
-      assertNull(notExpanded.firstExternalSettingFile("dictionary", "en-US"))
+      assertEquals(emptyList(), notExpanded.externalSettingFiles("dictionary", "en-US"))
     } finally {
       dictionaryFile.delete()
     }
@@ -81,15 +81,58 @@ class SettingsTest {
       // listed, so that the quick fix resolves it the same way to write it.
       val resolved = Settings.fromJson(jsonSettings, null, true, workspaceFolder)
       assertEquals(setOf("qwertyworkspaceword", "inlineword"), resolved.dictionary)
-      assertEquals(filePath, resolved.firstExternalSettingFile("dictionary", "en-US"))
+      assertEquals(listOf(filePath), resolved.externalSettingFiles("dictionary", "en-US"))
 
       // Without a workspace folder that contains the document, the file is
       // skipped, and the rest of the setting still applies.
       val unresolved = Settings.fromJson(jsonSettings, null, true)
       assertEquals(setOf("inlineword"), unresolved.dictionary)
-      assertEquals(filePath, unresolved.firstExternalSettingFile("dictionary", "en-US"))
+      assertEquals(listOf(filePath), unresolved.externalSettingFiles("dictionary", "en-US"))
     } finally {
       workspaceFolder.toFile().deleteRecursively()
+    }
+  }
+
+  // The quick fixes write to the first file listed that resolves for the
+  // document: the project's file for a document in a workspace folder, the next
+  // file for a document outside every folder.
+  @Test
+  fun testQuickFixFileIsTheFirstThatResolves() {
+    val workspaceFolder: Path = Files.createTempDirectory("ltex-workspace-")
+    val globalFile: File = File.createTempFile("ltex-dict-", ".txt")
+
+    try {
+      val entries = JsonArray()
+      entries.add(":$WORKSPACE_FOLDER/.ltex/dictionary.txt")
+      entries.add(":" + globalFile.absolutePath)
+      val dictionary = JsonObject()
+      dictionary.add("en-US", entries)
+      val jsonSettings = JsonObject()
+      jsonSettings.add("dictionary", dictionary)
+      val settings = Settings.fromJson(jsonSettings, null, true)
+
+      assertEquals(
+        workspaceFolder.resolve(".ltex").resolve("dictionary.txt"),
+        settings.resolveExternalSettingFile("dictionary", "en-US", workspaceFolder),
+      )
+      assertEquals(
+        globalFile.toPath(),
+        settings.resolveExternalSettingFile("dictionary", "en-US", null),
+      )
+
+      // With only the workspace folder's file listed, a document outside every
+      // folder has no file to write to.
+      val onlyWorkspaceFolderFile = JsonArray()
+      onlyWorkspaceFolderFile.add(":$WORKSPACE_FOLDER/.ltex/dictionary.txt")
+      dictionary.add("en-US", onlyWorkspaceFolderFile)
+      assertNull(
+        Settings
+          .fromJson(jsonSettings, null, true)
+          .resolveExternalSettingFile("dictionary", "en-US", null),
+      )
+    } finally {
+      globalFile.delete()
+      Files.delete(workspaceFolder)
     }
   }
 
@@ -175,8 +218,8 @@ class SettingsTest {
       val expanded = Settings.fromJson(jsonSettings, null, true)
       assertEquals(2, expanded.hiddenFalsePositives.size)
       assertEquals(
-        file.absolutePath,
-        expanded.firstExternalSettingFile("hiddenFalsePositives", "en-US"),
+        listOf(file.absolutePath),
+        expanded.externalSettingFiles("hiddenFalsePositives", "en-US"),
       )
     } finally {
       file.delete()
