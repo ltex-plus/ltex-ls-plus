@@ -153,6 +153,12 @@ data class Settings(
       differences.add(SettingsDifference("enabledRules", this.enabledRules, other.enabledRules))
     }
 
+    if (disabledRules != other.disabledRules) {
+      differences.add(
+        SettingsDifference("disabledRules", this.disabledRules, other.disabledRules),
+      )
+    }
+
     if (motherTongueShortCode != other.motherTongueShortCode) {
       differences.add(
         SettingsDifference(

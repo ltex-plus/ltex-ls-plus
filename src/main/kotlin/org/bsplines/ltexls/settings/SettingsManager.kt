@@ -102,6 +102,7 @@ class SettingsManager {
     }
 
     languageToolInterface.enableRules(this.settings.enabledRules)
+    languageToolInterface.disableRules(this.settings.disabledRules)
 
     this.languageToolInterface = languageToolInterface
   }
