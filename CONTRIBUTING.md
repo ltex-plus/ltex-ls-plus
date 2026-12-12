@@ -63,11 +63,49 @@ If you like LT<sub>E</sub>X+, but are not able to contribute in any of these way
 
 1. [Set up the project.](#how-to-set-up-the-project)
 2. Implement your changes.
-3. Use commit messages in the following form: First line in imperative, first letter upper case, no trailing period, maximum 50 characters. Second line is blank. Additional information (if any) is in third and following lines. If the change is related to an issue, use `See #1234.` or `Fixes #1234.` as a separate final paragraph.
+3. Commit them as described in [Commits](#commits).
 4. Check if the project builds: `mvn verify`.
-5. Open a pull request with the `develop` branch as the target branch.
+5. Open a pull request with the `develop` branch as the target branch, described as in [Pull request description](#pull-request-description).
 6. If the GitHub Actions CI reports any errors, fix them.
 7. Wait until a maintainer reviews your PR.
+
+### One topic per pull request
+
+A pull request makes one change: it fixes one bug or adds one feature. Changes that are only loosely related go into separate pull requests, even if you made them together. A maintainer can then review, discuss, merge or turn down each of them on its own.
+
+When one change builds on another, open them as a [stack of pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs): the first targets `develop`, and each of the others targets the branch of the one below it. Each pull request then shows only its own changes, and GitHub merges them from the bottom up. All branches of a stack must be in the same repository.
+
+### Commits
+
+When a pull request has several parts that belong together, commit each part separately: for example, a fix in one commit, and a change to an existing test that the fix needs in another. A reviewer can then read the parts one at a time, and a maintainer can take a single commit into another branch.
+
+Write commit messages in the following form: first line in imperative, first letter upper case, no trailing period, maximum 50 characters. Second line is blank. Additional information (if any) is in the third and following lines. If the change is related to an issue, use `See #1234.` or `Fixes #1234.` as a separate final paragraph.
+
+### Pull request description
+
+The description is the first thing a maintainer reads, and it decides how fast your pull request can be reviewed. Write it following these principles:
+
+- **Begin with a short summary.** Two or three sentences at the top say what the pull request changes for the user. A maintainer who comes back to the pull request later, who reviews several at once, as in a stack, or who looks at one that another maintainer reviewed can then tell what it is about without reading all of it.
+- **Do not retell the code in English.** The diff already shows what the code does. The description explains the problem and the solution in prose that a reader understands without opening the diff.
+- **Describe the problem as the user experiences it:** what they see in the editor, or what they cannot do, and how to reproduce it, for example with a short document and the settings that show it. Do not describe it in terms of classes, functions or variables.
+- **Explain the cause in plain words.** Explain any concept the reader needs.
+- **Describe the solution by what changes for the user,** then how your change achieves it, again in plain words.
+- **Add references to the code where they help,** such as a class, a function or a setting, so that a reviewer can find the place. A reference goes next to the explanation and does not replace it.
+- **Mark technical sections as such.** A section written mainly for a code review, by a person or an AI agent, such as a list of changed functions or details of the tests, says so in its heading, for example "Technical details (for code review)". A reader who wants to understand the change can then skip it.
+
+Before you open the pull request, read the description yourself, also if an AI assistant or a similar tool drafted it. Every section that is not marked as technical must be understandable without reading code: it gives the context a reader needs, and you can follow and explain everything it states. You don't need to have reviewed every line of the code to meet this, but you need to understand what the description says. The maintainers will read it carefully.
+
+### Use of AI tools
+
+You may use AI tools to write code and to draft descriptions, as long as a person reviews the result and stands behind it. Pull requests and issues created by an AI tool without a person in the loop will be closed.
+
+Do not name an AI tool as author or co-author of a commit with an email address, as in `Co-Authored-By: Claude <noreply@anthropic.com>`: GitHub would list the company among the contributors of the project. We encourage you to state the use of the tool with a trailer without an email address, as the last line of the commit message:
+
+```
+Assisted-by: Claude Opus 5.5
+```
+
+`git log` and GitHub's search find this line. A CI check fails a pull request whose commits name an AI tool by email as author or co-author.
 
 ## How to Test Pre-Releases
 
@@ -89,7 +127,7 @@ You can improve the [documentation](https://ltex-plus.github.io/ltex-plus):
    - If yes, then follow the corresponding link to the source.
    - If no, then click on “Edit me on GitHub” at the bottom of the page you want to edit.
 2. Implement your changes.
-3. [Use commit messages in the form as mentioned above.](#how-to-contribute-code)
+3. [Use commit messages in the form described in Commits.](#commits)
 4. Open a pull request with the `develop` branch as the target branch.
 5. If the GitHub Actions CI reports any errors, fix them.
 6. Wait until a maintainer reviews your PR.
@@ -112,7 +150,7 @@ You're welcome to help extend this list. To do so, only fluent proficiency (CEFR
 
 1. Duplicate [`src/main/resources/LtexLsMessagesBundle_de.properties`](https://github.com/ltex-plus/ltex-ls-plus/blob/develop/src/main/resources/LtexLsMessagesBundle_de.properties), replacing `de` with the [ISO 639-1 language code](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes) of your language.
 2. For each of the entries in the duplicated file: Look up the English original of the entry in the corresponding English file, and replace the German translation with the translation into your language.
-3. [Use commit messages in the form as mentioned above.](#how-to-contribute-code)
+3. [Use commit messages in the form described in Commits.](#commits)
 4. Open a pull request with the `develop` branch as the target branch.
 5. If the GitHub Actions CI reports any errors, fix them.
 6. Wait until a maintainer reviews your PR.
