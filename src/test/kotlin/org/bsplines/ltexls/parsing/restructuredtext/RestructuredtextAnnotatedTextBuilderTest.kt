@@ -388,4 +388,10 @@ class RestructuredtextAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("r
         """.trimIndent(),
     )
   }
+
+  // Matching some thousand blank lines in a row overflowed the stack.
+  @Test
+  fun testManyBlankLines() {
+    assertPlainText("First.\n" + "\n".repeat(100000) + "Second.\n", "First.\n\nSecond.\n")
+  }
 }

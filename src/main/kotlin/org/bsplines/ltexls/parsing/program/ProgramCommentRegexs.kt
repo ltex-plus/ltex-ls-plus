@@ -13,6 +13,14 @@ data class ProgramCommentRegexs(
   val blockCommentEndRegexString: String?,
   val lineCommentRegexString: String?,
 ) {
+  // The repetitions over the text of a comment are possessive (*+, ++), which
+  // java.util.regex runs as a loop. A greedy or lazy repetition of a group
+  // takes one level of recursion per repetition, so a block comment of a few
+  // kilobytes, or a thousand consecutive line comments, overflowed the stack.
+  // A possessive repetition never gives back what it matched, so the text of a
+  // block comment stops before a space or tab that precedes the end of the
+  // comment, which the lazy repetition used to reach by matching as little as
+  // possible.
   val commentBlockRegex: Regex =
     run {
       val builder = StringBuilder()
@@ -23,15 +31,17 @@ data class ProgramCommentRegexs(
         if (builder.isNotEmpty()) builder.append("|")
         builder.append(
           "^[ \t]*" + this.blockCommentStartRegexString +
-            "(?:[ \t]|$)(?<blockComment>(?:(?!" + this.blockCommentEndRegexString +
-            ").|\r?\n)*?)(?:[ \t]|^)" + this.blockCommentEndRegexString + "[ \t]*$",
+            "(?:[ \t]|$)(?<blockComment>(?:(?![ \t](?:" + this.blockCommentEndRegexString +
+            ")|(?:" + this.blockCommentEndRegexString + ")).|\r?\n)*+)(?:[ \t]|^)" +
+            this.blockCommentEndRegexString + "[ \t]*$",
         )
       }
 
       if (this.lineCommentRegexString != null) {
         if (builder.isNotEmpty()) builder.append("|")
         builder.append(
-          "(?<lineComment>(?:^[ \t]*" + this.lineCommentRegexString + "(?:[ \t].*?)?$(?:\r?\n)?)+)",
+          "(?<lineComment>(?:^[ \t]*" + this.lineCommentRegexString +
+            "(?:[ \t].*?)?$(?:\r?\n)?)++)",
         )
       }
 

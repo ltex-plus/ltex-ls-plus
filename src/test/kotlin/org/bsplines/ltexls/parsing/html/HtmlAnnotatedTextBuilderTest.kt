@@ -45,4 +45,10 @@ class HtmlAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("html") {
       " \n\nThis is a test. ",
     )
   }
+
+  // Matching a run of some thousand spaces overflowed the stack.
+  @Test
+  fun testLongWhitespace() {
+    assertPlainText("<p>First." + " ".repeat(100000) + "Second.</p>\n", "\n\nFirst. Second. ")
+  }
 }
