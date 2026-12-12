@@ -165,9 +165,7 @@ class LtexWorkspaceService(
         stringArray(element)
           ?: return failCommand(I18n.format("invalidCommandArguments", commandName))
       val path: Path? =
-        settings
-          .firstExternalSettingFile(settingName, language)
-          ?.let { Settings.resolveExternalFilePath(it, workspaceFolderPath) }
+        settings.resolveExternalSettingFile(settingName, language, workspaceFolderPath)
 
       if (path == null) {
         languageWithoutExternalFile = language

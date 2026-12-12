@@ -210,6 +210,7 @@ class LtexLanguageServer :
     // The code action provider needs the same flag: in server-managed mode it
     // only offers a quick fix whose external file actually exists.
     this.codeActionProvider.serverManagesExternalFiles = this.serverManagesExternalFiles
+    this.codeActionProvider.workspaceFolderPathOf = this::getWorkspaceFolderPath
     return localeLanguage
   }
 

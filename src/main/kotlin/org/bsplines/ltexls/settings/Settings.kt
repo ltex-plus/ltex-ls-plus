@@ -51,11 +51,11 @@ data class Settings(
   private val _paragraphCacheEnabled: Boolean? = null,
   private val _paragraphCacheTtlMinutes: Long? = null,
   private val _maxRequestSize: Int? = null,
-  // External setting files: settingName -> language -> first external file, as
-  // listed after the ":". Populated only when the server owns external files
-  // (client opted out); used by the server-side quick-fix commands to know where
-  // to write, through resolveExternalFilePath, as the file was read.
-  private val _externalSettingFiles: Map<String, Map<String, String>>? = null,
+  // External setting files: settingName -> language -> the external files, as
+  // listed after the ":", in order. Populated only when the server owns external
+  // files (client opted out); used by the server-side quick-fix commands to know
+  // where to write, through resolveExternalSettingFile, as the file was read.
+  private val _externalSettingFiles: Map<String, Map<String, List<String>>>? = null,
 ) {
   val enabled: Set<String>
     get() = (this._enabled ?: DEFAULT_ENABLED)
@@ -76,13 +76,31 @@ data class Settings(
   val allHiddenFalsePositives: Map<String, Set<HiddenFalsePositive>>
     get() = (this._allHiddenFalsePositives ?: emptyMap())
 
-  // The first external setting file listed for the given setting/language, as
-  // written after the ":", or null if none is configured (or the server is not
-  // managing external files). Pass it to resolveExternalFilePath for the file.
-  fun firstExternalSettingFile(
+  // The external setting files listed for the given setting/language, as written
+  // after the ":", in order; empty if none is configured (or the server is not
+  // managing external files).
+  fun externalSettingFiles(
     settingName: String,
     language: String,
-  ): String? = this._externalSettingFiles?.get(settingName)?.get(language)
+  ): List<String> =
+    this._externalSettingFiles
+      ?.get(settingName)
+      ?.get(language)
+      .orEmpty()
+
+  // The file the quick fixes write to for the given setting/language: the first
+  // external setting file listed that resolves for a document in
+  // `workspaceFolderPath` (see resolveExternalFilePath), or null if none does.
+  // A "${workspaceFolder}" file resolves only for a document in a workspace
+  // folder, so a document outside every folder writes to the next file listed.
+  fun resolveExternalSettingFile(
+    settingName: String,
+    language: String,
+    workspaceFolderPath: Path?,
+  ): Path? =
+    externalSettingFiles(settingName, language).firstNotNullOfOrNull {
+      resolveExternalFilePath(it, workspaceFolderPath)
+    }
 
   val bibtexFields: Map<String, Boolean>
     get() = (this._bibtexFields ?: mapOf())
@@ -318,13 +336,13 @@ data class Settings(
         getSettingFromJsonAsString(jsonSettings, "language")?.let { normalizeLanguageShortCode(it) }
       // When the server owns external files (client opted out), ":"-prefixed
       // entries in these settings are resolved here: the file's contents are
-      // spliced in and the first file per language is recorded (below) so the
+      // spliced in and the files per language are recorded (below) so the
       // server-side quick fixes know where to write. Otherwise the values pass
       // through verbatim, exactly as before.
-      val dictionaryFiles = HashMap<String, String>()
-      val disabledRulesFiles = HashMap<String, String>()
-      val enabledRulesFiles = HashMap<String, String>()
-      val hiddenFalsePositivesFiles = HashMap<String, String>()
+      val dictionaryFiles = HashMap<String, MutableList<String>>()
+      val disabledRulesFiles = HashMap<String, MutableList<String>>()
+      val enabledRulesFiles = HashMap<String, MutableList<String>>()
+      val hiddenFalsePositivesFiles = HashMap<String, MutableList<String>>()
 
       val allDictionaries: Map<String, Set<String>>? =
         expandStringSetting(
@@ -361,7 +379,7 @@ data class Settings(
           hiddenFalsePositivesFiles,
         )
 
-      val externalSettingFiles: Map<String, Map<String, String>>? =
+      val externalSettingFiles: Map<String, Map<String, List<String>>>? =
         collectExternalSettingFiles(
           expandExternalFiles,
           mapOf(
@@ -627,22 +645,22 @@ data class Settings(
     // server-side quick fixes know where to write.
     private fun collectExternalSettingFiles(
       expand: Boolean,
-      filesBySetting: Map<String, Map<String, String>>,
-    ): Map<String, Map<String, String>>? =
+      filesBySetting: Map<String, Map<String, List<String>>>,
+    ): Map<String, Map<String, List<String>>>? =
       if (expand) filesBySetting.filterValues { it.isNotEmpty() }.ifEmpty { null } else null
 
     // Resolves a string-valued, language-keyed setting (dictionary / disabledRules /
     // enabledRules) from its ordered inline entries. Each language's entries are
     // folded in order by foldStringEntries, which applies the "-" removal convention
     // and — when the server owns external files — splices in the lines of a
-    // ":"-prefixed file (recording the first file per language into `fileAccumulator`
+    // ":"-prefixed file (recording the files per language into `fileAccumulator`
     // so the server-side quick fixes know where to write). Not expanding → ":" entries
     // pass through verbatim; only the "-" folding is applied.
     private fun expandStringSetting(
       raw: Map<String, List<String>>?,
       expand: Boolean,
       workspaceFolderPath: Path?,
-      fileAccumulator: MutableMap<String, String>,
+      fileAccumulator: MutableMap<String, MutableList<String>>,
     ): Map<String, Set<String>>? {
       if (raw == null) return null
 
@@ -661,7 +679,7 @@ data class Settings(
       language: String,
       expand: Boolean,
       workspaceFolderPath: Path?,
-      fileAccumulator: MutableMap<String, String>,
+      fileAccumulator: MutableMap<String, MutableList<String>>,
     ): Set<String> {
       val resolved = LinkedHashSet<String>()
 
@@ -691,8 +709,9 @@ data class Settings(
       }
     }
 
-    // Records the first external file per language into `fileAccumulator` (even if
-    // the file does not exist yet — the quick fix creates it on write), then feeds
+    // Records the external file into `fileAccumulator`, after the files listed
+    // before it for the language (even if the file does not exist yet — the quick
+    // fix creates it on write), then feeds
     // each trimmed, non-empty line of an existing file to `consume`. The file is
     // found by resolveExternalFilePath, as the quick fix finds the one it writes.
     // A file starting with "${workspaceFolder}" is skipped when no workspace
@@ -701,11 +720,11 @@ data class Settings(
       entry: String,
       language: String,
       workspaceFolderPath: Path?,
-      fileAccumulator: MutableMap<String, String>,
+      fileAccumulator: MutableMap<String, MutableList<String>>,
       consume: (String) -> Unit,
     ) {
       val filePath: String = entry.substring(EXTERNAL_FILE_PREFIX.length)
-      if (!fileAccumulator.containsKey(language)) fileAccumulator[language] = filePath
+      fileAccumulator.getOrPut(language) { ArrayList() }.add(filePath)
 
       val path: Path? = resolveExternalFilePath(filePath, workspaceFolderPath)
 
@@ -792,7 +811,7 @@ data class Settings(
       jsonWorkspaceSpecificSettings: JsonElement,
       expand: Boolean,
       workspaceFolderPath: Path?,
-      fileAccumulator: MutableMap<String, String>,
+      fileAccumulator: MutableMap<String, MutableList<String>>,
     ): Map<String, Set<HiddenFalsePositive>>? {
       val objectMap: Map<String, Set<JsonObject>>? =
         convertJsonObjectToMapOfJsonObjects(

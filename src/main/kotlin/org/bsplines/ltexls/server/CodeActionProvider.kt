@@ -34,6 +34,7 @@ import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.net.URLEncoder
+import java.nio.file.Path
 
 class CodeActionProvider(
   val settingsManager: SettingsManager,
@@ -41,6 +42,11 @@ class CodeActionProvider(
   // Mirrors LtexLanguageServer.serverManagesExternalFiles, which is only known
   // once initializationOptions have been read — after this provider is built.
   var serverManagesExternalFiles: Boolean = false
+
+  // Mirrors LtexLanguageServer.getWorkspaceFolderPath: the workspace folder that
+  // contains a document, given its URI. Set together with
+  // serverManagesExternalFiles.
+  var workspaceFolderPathOf: (String) -> Path? = { null }
 
   fun createDiagnostic(
     match: LanguageToolRuleMatch,
@@ -242,7 +248,7 @@ class CodeActionProvider(
     }
 
     if (unknownWordsMap.isEmpty()) return null
-    if (!canPersistExternally("dictionary", unknownWordsMap.keys)) return null
+    if (!canPersistExternally("dictionary", unknownWordsMap.keys, document.uri)) return null
 
     val arguments = JsonObject()
     arguments.addProperty("uri", document.uri)
@@ -268,8 +274,10 @@ class CodeActionProvider(
 
   // When the server persists these settings itself, a quick fix can only
   // complete if at least one of the payload's languages has a ":"-prefixed
-  // external file: the command appends to the first file listed for a language
-  // and fails outright when it could write nothing at all. Lean clients discard
+  // external file that resolves for the document: the command appends to the
+  // first such file listed for a language (see
+  // Settings.resolveExternalSettingFile) and fails outright when it could write
+  // nothing at all. Lean clients discard
   // a failed command result without showing it — Helix does not implement
   // window/showMessage either — so an action we already know cannot complete
   // would look like it worked and silently do nothing. Offer it only when it can
@@ -278,10 +286,14 @@ class CodeActionProvider(
   private fun canPersistExternally(
     settingName: String,
     languages: Set<String>,
+    documentUri: String,
   ): Boolean {
     if (!this.serverManagesExternalFiles) return true
     val settings = this.settingsManager.settings
-    return languages.any { settings.firstExternalSettingFile(settingName, it) != null }
+    val workspaceFolderPath: Path? = this.workspaceFolderPathOf(documentUri)
+    return languages.any {
+      settings.resolveExternalSettingFile(settingName, it, workspaceFolderPath) != null
+    }
   }
 
   @Suppress("LoopWithTooManyJumpStatements")
@@ -347,7 +359,9 @@ class CodeActionProvider(
       diagnostics.add(createDiagnostic(match, document))
     }
 
-    if (!canPersistExternally("hiddenFalsePositives", hiddenFalsePositivesMap.keys)) return null
+    if (!canPersistExternally("hiddenFalsePositives", hiddenFalsePositivesMap.keys, document.uri)) {
+      return null
+    }
 
     val arguments = JsonObject()
     arguments.addProperty("uri", document.uri)
@@ -400,7 +414,7 @@ class CodeActionProvider(
       diagnostics.add(createDiagnostic(match, document))
     }
 
-    if (!canPersistExternally("disabledRules", ruleIdsMap.keys)) return null
+    if (!canPersistExternally("disabledRules", ruleIdsMap.keys, document.uri)) return null
 
     val arguments = JsonObject()
     arguments.addProperty("uri", document.uri)
