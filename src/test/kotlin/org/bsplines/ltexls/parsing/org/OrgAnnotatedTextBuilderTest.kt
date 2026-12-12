@@ -10,6 +10,7 @@ package org.bsplines.ltexls.parsing.org
 
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 @Suppress("LargeClass")
 class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
@@ -652,6 +653,66 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     )
   }
 
+  // Math between dollars follows Org's rule; the expected results are those of
+  // org-element-parse-buffer in Org 10.
+  @Test
+  fun testDollarLatexFragmentsFollowOrgsRule() {
+    assertPlainText("Price \$a b\$ end.\n", "Price Dummy0 end.\n")
+    assertPlainText("From \$20 to \$30, see \$x = 1\$.\n", "From \$20 to \$30, see Dummy0.\n")
+    assertPlainText("Text \$\$ a \$\$ end.\n", "Text Dummy0 end.\n")
+    assertPlainText("Dash \$a\$—then.\n", "Dash Dummy0—then.\n")
+
+    // Org's parser allows any number of line breaks, although its manual says
+    // two, and a list item continues on its indented lines.
+    assertMath("Three breaks \$a\nb\nc\nd\$ end.\n")
+    assertMath("- item \$a\n  more b\$ end.\n")
+    assertMath("Text \$a\r\nb\$ end.\r\n")
+
+    // No math: whitespace or "," after the opening "$", whitespace or "," before
+    // the closing one, a letter after the closing one, and dollars that nothing
+    // closes.
+    assertNoMath("Space \$ a\$ end.\n", "\$ a\$")
+    assertNoMath("Comma \$a,\$ end.\n", "\$a,\$")
+    assertNoMath("Letter after \$a\$x.\n", "\$a\$x")
+    assertNoMath("Costs \$\$ and more.\n", "\$\$ and")
+    assertNoMath("SO\$^2- here, never closed. This is a sentence.\n", "SO\$^2- here")
+  }
+
+  // The closing dollars must be in the element of the opening ones.
+  @Test
+  fun testDollarLatexFragmentsEndWithTheirElement() {
+    assertNoMath("Text \$a\n\nb\$ end.\n", "\$a")
+    assertNoMath("Text \$a\n   \nb\$ end.\n", "\$a")
+    assertNoMath("Text \$a\n* Heading\nb\$ end.\n", "\$a")
+    assertNoMath("Text \$a\n- item\nb\$ end.\n", "\$a")
+    assertNoMath("- item \$a\n- other b\$ end.\n", "\$a")
+    assertNoMath("Text \$a\n| t | b\$ |\n", "\$a")
+    assertNoMath("Text \$a\n: fixed b\$ x\n", "\$a")
+    assertNoMath("Text \$a\n#+begin_quote\nb\$ end.\n#+end_quote\n", "\$a")
+    assertNoMath("Text \$\$a\n\nb\$\$ end.\n", "\$\$a")
+  }
+
+  // A "$" that nothing closes, followed by a long document, used to overflow the
+  // stack of the thread that checks, as the pattern for inline math recursed once
+  // per character. The thread here has a stack of 512 KiB, half the default.
+  @Test
+  fun testUnclosedDollarBeforeLongDocument() {
+    val code: String =
+      "SO\$^2- here.\n" + "This sentence is prose.\n".repeat(4000) + "\nThe last paragraph.\n"
+    var plainText = ""
+    val thread =
+      Thread(
+        null,
+        { plainText = buildAnnotatedText(code).plainText },
+        "check",
+        STACK_SIZE,
+      )
+    thread.start()
+    thread.join()
+    assertTrue(plainText.startsWith("SO\$^2- here."))
+    assertTrue(plainText.endsWith("The last paragraph.\n"))
+  }
+
   @Test
   fun testExportSnippets() {
     assertPlainText(
@@ -814,5 +875,22 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
       "This is a test: ~Test~.\n",
       "This is a test: Dummy0.\n",
     )
+  }
+
+  private companion object {
+    const val STACK_SIZE: Long = 512L * 1024L
+  }
+
+  private fun assertMath(code: String) {
+    assertTrue(buildAnnotatedText(code).plainText.contains("Dummy0"), code)
+  }
+
+  // The opening dollar and the text after it stay in the plain text.
+  private fun assertNoMath(
+    code: String,
+    expectedText: String,
+  ) {
+    val plainText: String = buildAnnotatedText(code).plainText
+    assertTrue(plainText.contains(expectedText), "'$expectedText' not in '$plainText'")
   }
 }
