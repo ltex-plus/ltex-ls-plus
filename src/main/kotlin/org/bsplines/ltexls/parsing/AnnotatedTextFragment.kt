@@ -110,6 +110,12 @@ class AnnotatedTextFragment(
     return this.placeholders.any { it.overlaps(fromPos, toPos) }
   }
 
+  // The length of the text that a check sends to LanguageTool for this fragment: its plain text
+  // and the labels appended to it (see withLabelsAppended). A request is limited by this length,
+  // not by the plain text alone (ltex.maxRequestSize, and the limit of LanguageTool Premium).
+  // Computed once: the fragment does not change, and batching reads it for every paragraph.
+  val requestLength: Int by lazy { withLabelsAppended().annotatedText.plainText.length }
+
   // Returns a fragment whose text has the labels appended, each after a blank
   // line, so one request checks both. Positions in the appended part lie past
   // the end of this fragment's source; mapAppendedRange maps them back.
