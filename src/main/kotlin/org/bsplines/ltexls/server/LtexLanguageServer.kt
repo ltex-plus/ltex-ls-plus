@@ -88,8 +88,8 @@ class LtexLanguageServer :
   // Directories of the workspace folders the client sent at initialize
   // (workspaceFolders, else rootUri), kept current through
   // workspace/didChangeWorkspaceFolders. Folders whose URI names no local
-  // directory are left out. A relative ":" external setting file is resolved
-  // against the one that contains the document, see getWorkspaceFolderPath.
+  // directory are left out. "${workspaceFolder}" in a ":" external setting file
+  // stands for the one that contains the document, see getWorkspaceFolderPath.
   // Replaced as a whole, never modified, as the checking thread reads it.
   @Volatile
   var workspaceFolderPaths: List<Path> = emptyList()
