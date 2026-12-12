@@ -39,6 +39,8 @@ data class LanguageToolRuleMatch(
 
   fun isUnknownWordRule(): Boolean = isUnknownWordRule(this.ruleId)
 
+  fun isCapitalizationRule(): Boolean = isCapitalizationRule(this.ruleId)
+
   companion object {
     private val TWO_OR_MORE_SPACES_REGEX = Regex("[ \n]{2,}")
 
@@ -224,6 +226,21 @@ data class LanguageToolRuleMatch(
               ruleId.contains("_SIMPLE_REPLACE_")
           )
       )
+
+    // Whether a rule asks for a capital or a small letter. In German, LanguageTool
+    // Premium names these rules like its spelling rules
+    // (QB_NEW_DE_OTHER_ERROR_IDS_REPLACEMENT_ORTHOGRAPHY_LOWERCASE and
+    // _UPPERCASE), so isUnknownWordRule is true for them. Labels, where spelling
+    // is always checked, use this to leave them to ltex.labels.disabledRules. The
+    // English rules (QB_NEW_EN_CAPITALIZE_ERROR_IDS_6, _DECAPITALIZE_) are not
+    // spelling rules and are matched too.
+    fun isCapitalizationRule(ruleId: String?): Boolean =
+      (ruleId != null) &&
+        (
+          ruleId.endsWith("_LOWERCASE") ||
+            ruleId.endsWith("_UPPERCASE") ||
+            ruleId.contains("CAPITALIZE")
+        )
 
     // Premium HTTP rule families (QB_NEW_*, AI_*) sometimes emit spell-check
     // spans that include adjacent punctuation, e.g. `amazng!` (length 7),
