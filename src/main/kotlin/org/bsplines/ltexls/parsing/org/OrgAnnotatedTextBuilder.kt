@@ -11,7 +11,7 @@ package org.bsplines.ltexls.parsing.org
 import org.bsplines.ltexls.parsing.CharacterBasedCodeAnnotatedTextBuilder
 import org.bsplines.ltexls.settings.Settings
 
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 class OrgAnnotatedTextBuilder(
   codeLanguageId: String,
 ) : CharacterBasedCodeAnnotatedTextBuilder(codeLanguageId) {
@@ -21,6 +21,10 @@ class OrgAnnotatedTextBuilder(
   private var isDollarMathEnabled = true
   private var appendAtEndOfLine = ""
   private var itemBodyIndent = -1
+
+  // Whether the current line holds the text of a paragraph or of a list item, rather than a
+  // headline, keyword, table row or other element. See isLineBreakInParagraph.
+  private var isProseLine = false
   private val elementTypeStack: ArrayDeque<ElementType> = ArrayDeque(listOf(ElementType.Paragraph))
 
   // Start offsets of the closing lines of the open blocks, drawers, dynamic blocks and LaTeX
@@ -79,6 +83,10 @@ class OrgAnnotatedTextBuilder(
       this.curChar = this.code[this.pos]
       this.curString = this.curChar.toString()
     }
+
+    // A blank line ends the paragraph.
+    this.isProseLine =
+      (this.pos < this.code.length) && (this.curChar != '\r') && (this.curChar != '\n')
   }
 
   @Suppress("ComplexMethod", "LongMethod")
@@ -186,6 +194,8 @@ class OrgAnnotatedTextBuilder(
       this.itemBodyIndent = this.indentation + bulletLength + 1
       this.appendAtEndOfLine = "\n"
       addItemPrefixMarkup(matchResult)
+      // The item's text is prose, and a wrapped line continues it.
+      return true
     } else if (matchFromPosition(BABEL_CALL_REGEX)?.also { matchResult = it } != null) {
       addMarkup(matchResult?.value)
     } else if (matchFromPosition(CLOCK_REGEX)?.also { matchResult = it } != null) {
@@ -215,6 +225,7 @@ class OrgAnnotatedTextBuilder(
       elementFound = false
     }
 
+    if (elementFound) this.isProseLine = false
     return elementFound
   }
 
@@ -500,7 +511,11 @@ class OrgAnnotatedTextBuilder(
           if (this.appendAtEndOfLine.isEmpty()) this.appendAtEndOfLine = "\n"
         }
       }
-      addMarkup("\n", "\n" + this.appendAtEndOfLine)
+      if (isLineBreakInParagraph()) {
+        addMarkup("\n", " ")
+      } else {
+        addMarkup("\n", "\n" + this.appendAtEndOfLine)
+      }
       this.appendAtEndOfLine = ""
       if (this.elementTypeStack.contains(ElementType.Headline)) popElementType()
     } else {
@@ -585,6 +600,18 @@ class OrgAnnotatedTextBuilder(
 
     addMarkup(matchValue, "\n")
   }
+
+  // Whether the line break at pos joins two lines of one paragraph or of one list item, which
+  // LanguageTool then reads as a space, as in Markdown. With the line break, LanguageTool
+  // Premium can report a match that starts at the line break, with a suggestion that repeats
+  // the flagged word ("programme program" for "programme"). A line break before a blank line,
+  // a headline, a new list item or another element, and every line break in a verse block,
+  // stays a line break.
+  private fun isLineBreakInParagraph(): Boolean =
+    this.isProseLine &&
+      this.appendAtEndOfLine.isEmpty() &&
+      !this.elementTypeStack.contains(ElementType.VerseBlock) &&
+      !startsNewElement(this.pos + 1)
 
   private fun isNextLineItemContinuation(): Boolean {
     var p: Int = this.pos + 1

@@ -14,6 +14,9 @@
   </properties>
   <body>
     <release version="19.0.1" date="upcoming">
+      <action type="fix" due-to="Andrea Alberti (@alberti42)">
+        Fix LanguageTool Premium suggestions in Org documents that repeat the flagged word, such as `programme program` for `programme` at the start of a line. The server sent each line break of an Org paragraph to LanguageTool as a line break, and for a word after one, Premium reported a match that started at the line break, with that suggestion. Accepting it replaced the line break as well and joined the two lines. A line break between two lines of a paragraph or of a list item is now sent as a space, as in Markdown. A line break before a blank line, a headline, a new list item, a keyword line, a table or another element, and every line break in a verse block, is still sent as a line break.
+      </action>
       <action type="add" due-to="Andrea Alberti (@alberti42)">
         Add the setting `ltex.dollarMath`, which turns off math between dollars for some languages: `{"mdx": false}` makes `$…$` and `$$…$$` ordinary text in MDX documents, so a project that writes prices but no formulas gets every dollar checked as text. It applies to the languages in which a dollar can also be ordinary text: `markdown`, `mdx`, `quarto`, `rmd` and `org`. A language it does not list keeps math between dollars. Other kinds of math, such as `\(…\)` in Org, are not affected. `ltex.markdown.nodes` cannot do this: it decides what happens to math the parser has found, not whether the parser looks for it.
       </action>
