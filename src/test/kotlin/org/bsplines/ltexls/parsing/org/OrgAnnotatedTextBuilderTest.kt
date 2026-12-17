@@ -321,7 +321,40 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     // which is off by default.
     assertPlainText(
       "A. Smith wrote this.\nB.\n",
-      "A. Smith wrote this.\nB.\n",
+      "A. Smith wrote this. B.\n",
+    )
+  }
+
+  // A line break between two lines of a paragraph or of a list item is a space
+  // for LanguageTool. With the line break, LanguageTool Premium reported
+  // `\nprogramme` with the suggestion "programme program". A line break before a
+  // blank line, a headline, a new list item, a keyword line or a table, and every
+  // line break in a verse block, stays a line break.
+  @Test
+  fun testLineBreaksInParagraphs() {
+    assertPlainText(
+      "The university runs a summer\nprogramme for students.\n",
+      "The university runs a summer programme for students.\n",
+    )
+    assertPlainText(
+      "First line\n  indented second line.\n\nNew paragraph.\n",
+      "First line indented second line.\n\nNew paragraph.\n",
+    )
+    assertPlainText(
+      "- Test\n- Alpha\n\nText.\n",
+      "\nTest\n\n\nAlpha\n\n\nText.\n",
+    )
+    assertPlainText(
+      "- First item\n  continues.\n  - Nested item\n- Second item\n",
+      "\nFirst item continues.\n\n\nNested item\n\n\nSecond item\n\n",
+    )
+    assertPlainText(
+      "Some text\n* Headline\nMore text\n#+TITLE: Title\nEven more\n| a | b |\n",
+      "Some text\n\nHeadline\n\nMore text\n\nTitle\n\nEven more\n\na\n\nb\n\n\n\n",
+    )
+    assertPlainText(
+      "#+BEGIN_VERSE\nRoses are red,\nviolets are blue.\n#+END_VERSE\n",
+      "\nRoses are red,\nviolets are blue.\n\n",
     )
   }
 
@@ -369,7 +402,7 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
         that wraps.
 
       """.trimIndent(),
-      "\nA long sentence that wraps. A long sentence\nthat wraps.\n\n",
+      "\nA long sentence that wraps. A long sentence that wraps.\n\n",
     )
     assertPlainText(
       """
@@ -378,7 +411,7 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
       + second
 
       """.trimIndent(),
-      "\nfirst\ncontinuation\n\n\nsecond\n\n",
+      "\nfirst continuation\n\n\nsecond\n\n",
     )
     assertPlainText(
       """
@@ -388,7 +421,7 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
       after
 
       """.trimIndent(),
-      "\nfirst\ncontinuation\n\n\nafter\n",
+      "\nfirst continuation\n\n\nafter\n",
     )
     // Same wrap behaviour must hold for every bullet type org accepts.
     // "-" (1-char body, continuation indent 2):
@@ -398,7 +431,7 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
         continuation
 
       """.trimIndent(),
-      "\nfirst\ncontinuation\n\n",
+      "\nfirst continuation\n\n",
     )
     // Indented "*" (1-char body, continuation indent 4 because the bullet
     // itself is indented at column 2). Cannot use trimIndent here because it
@@ -407,7 +440,7 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
     // (indented) list item.
     assertPlainText(
       "  * first\n    continuation\n",
-      "\nfirst\ncontinuation\n\n",
+      "\nfirst continuation\n\n",
     )
     // Numbered bullet "1." (2-char body, continuation indent 3):
     assertPlainText(
@@ -416,7 +449,7 @@ class OrgAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("org") {
          continuation
 
       """.trimIndent(),
-      "\nfirst\ncontinuation\n\n",
+      "\nfirst continuation\n\n",
     )
   }
 
