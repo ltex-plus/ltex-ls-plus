@@ -13,6 +13,7 @@ import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableException
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
+import org.bsplines.ltexls.languagetool.RuleIdPattern
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.AnnotatedTextSlicer
 import org.bsplines.ltexls.parsing.CacheStats
@@ -159,6 +160,7 @@ class DocumentChecker(
       codeFragment,
       document,
       builder.additionalDictionary,
+      builder.labels,
     )
   }
 
@@ -232,12 +234,25 @@ class DocumentChecker(
       languageToolInterface.enableEasterEgg()
     }
 
-    logTextToBeChecked(annotatedTextFragment.annotatedText, settings)
+    // The labels (text inside formulas) are checked in the same request,
+    // appended after the text; their matches are mapped back to the formulas.
+    val checkedFragment: AnnotatedTextFragment = annotatedTextFragment.withLabelsAppended()
+    logTextToBeChecked(checkedFragment.annotatedText, settings)
 
     val beforeCheckingInstant: Instant = Instant.now()
     val matches: ArrayList<LanguageToolRuleMatch> =
       try {
-        ArrayList(checkWithBackend(languageToolInterface, annotatedTextFragment, settings))
+        checkWithBackend(languageToolInterface, checkedFragment, settings).mapNotNullTo(
+          ArrayList(),
+        ) { match: LanguageToolRuleMatch ->
+          if (isDisabledInLabel(match, annotatedTextFragment, settings)) {
+            null
+          } else {
+            annotatedTextFragment.mapAppendedRange(match.fromPos, match.toPos)?.let {
+              match.copy(fromPos = it.first, toPos = it.second)
+            }
+          }
+        }
       } catch (e: RuntimeException) {
         Tools.rethrowCancellationException(e)
         Logging.LOGGER.severe(I18n.format("languageToolFailed", e))
@@ -263,6 +278,20 @@ class DocumentChecker(
     removeIgnoredMatches(matches, annotatedTextFragment)
 
     return matches
+  }
+
+  // Whether ltex.labels.disabledRules drops a match: it lies in a label, and its
+  // rule is listed there. Spelling is always checked in labels, except for the
+  // rules that ask for a capital or a small letter.
+  private fun isDisabledInLabel(
+    match: LanguageToolRuleMatch,
+    annotatedTextFragment: AnnotatedTextFragment,
+    settings: Settings,
+  ): Boolean {
+    val isSpelling: Boolean = match.isUnknownWordRule() && !match.isCapitalizationRule()
+    return annotatedTextFragment.isInAppendedLabels(match.fromPos) &&
+      !isSpelling &&
+      RuleIdPattern.matchesAny(settings.labelsDisabledRules, match.ruleId)
   }
 
   // Resolves ltex.language="auto" with the bundled detector, writes the result to
@@ -592,13 +621,23 @@ class DocumentChecker(
   ) {
     val codeFragment: CodeFragment = paragraph.codeFragment
     codeFragment.languageShortCode = cached.detectedLanguageShortCode
-    annotatedTextFragments.add(AnnotatedTextFragment(cached.annotatedText, codeFragment, document))
+    annotatedTextFragments.add(
+      AnnotatedTextFragment(
+        cached.annotatedText,
+        codeFragment,
+        document,
+        labels = paragraph.labels,
+      ),
+    )
     matches.addAll(shiftMatchesToAbsolute(cached.relativeMatches, codeFragment, null))
   }
 
   // Exclusive end index of the maximal run of contiguous cache misses starting at
-  // `start`, bounded so the run's total plain-text length stays within
-  // maxRequestSize. The first paragraph always joins even if it alone exceeds the
+  // `start`, bounded so the run's total request length stays within maxRequestSize. The
+  // request length counts the labels that are appended to each paragraph's text
+  // (AnnotatedTextFragment.requestLength): counting the plain text alone let a run of
+  // paragraphs with formulas exceed the limit, and LanguageTool Premium rejected it with
+  // HTTP 413. The first paragraph always joins even if it alone exceeds the
   // cap (a paragraph is never split across requests): it is sent as-is. The local
   // Java backend has no size limit; an HTTP backend may then reject that one
   // oversized request (logged, no diagnostics for that paragraph this check),
@@ -606,16 +645,16 @@ class DocumentChecker(
   // than the pre-cache behavior, where one oversized document failed wholesale.
   // A >20k-char paragraph with no blank line is ~6 pages of unbroken prose, i.e.
   // effectively never real text.
-  private fun extentOfMissRun(
+  internal fun extentOfMissRun(
     paragraphs: List<AnnotatedTextFragment>,
     cached: List<CachedFragment?>,
     start: Int,
     maxRequestSize: Int,
   ): Int {
-    var runLength: Int = paragraphs[start].annotatedText.plainText.length
+    var runLength: Int = paragraphs[start].requestLength
     var end: Int = start + 1
     while ((end < paragraphs.size) && (cached[end] == null)) {
-      val nextLength: Int = paragraphs[end].annotatedText.plainText.length
+      val nextLength: Int = paragraphs[end].requestLength
       if ((runLength + nextLength) > maxRequestSize) break
       runLength += nextLength
       end++
@@ -698,7 +737,21 @@ class DocumentChecker(
       mergedCodeFragment,
       document,
       run.flatMapTo(mutableSetOf()) { it.additionalDictionary },
+      mergeLabels(run),
     )
+  }
+
+  // The labels of a run of paragraphs, with positions relative to the run.
+  private fun mergeLabels(run: List<AnnotatedTextFragment>): List<AnnotatedTextFragment.Label> {
+    val labels = ArrayList<AnnotatedTextFragment.Label>()
+    var sourceOffset = 0
+
+    for (paragraph: AnnotatedTextFragment in run) {
+      paragraph.labels.mapTo(labels) { it.shifted(sourceOffset) }
+      sourceOffset += sourceLength(paragraph.annotatedText)
+    }
+
+    return labels
   }
 
   private fun cacheParagraph(
@@ -783,11 +836,15 @@ class DocumentChecker(
           region.settings,
           region.languageShortCode,
         )
+      val sliceEnd: Int = slice.sourceFromPos + paragraphSourceLength
       AnnotatedTextFragment(
         slice.annotatedText,
         paragraphCodeFragment,
         document,
         regionFragment.additionalDictionary,
+        regionFragment.labels
+          .filter { (it.fromPos >= slice.sourceFromPos) && (it.fromPos < sliceEnd) }
+          .map { it.shifted(-slice.sourceFromPos) },
       )
     }
   }
