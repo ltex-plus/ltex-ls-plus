@@ -12,6 +12,8 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.server.LtexTextDocumentItem
+import org.bsplines.ltexls.tools.I18n
+import org.bsplines.ltexls.tools.Logging
 import org.bsplines.ltexls.tools.Tools
 import org.eclipse.lsp4j.Range
 import org.languagetool.markup.AnnotatedText
@@ -135,7 +137,37 @@ data class LanguageToolRuleMatch(
       }
 
       messageBuilder.append(languageToolMessage)
-      val message = messageBuilder.toString().replace(TWO_OR_MORE_SPACES_REGEX, " ").trim()
+      val placeholders: List<AnnotatedTextFragment.Placeholder> =
+        annotatedTextFragment.placeholders
+      val message =
+        PlaceholderRestorer
+          .restore(messageBuilder.toString(), placeholders)
+          .replace(TWO_OR_MORE_SPACES_REGEX, " ")
+          .trim()
+
+      val restoredReplacements: List<String> =
+        PlaceholderRestorer.restoreInReplacements(
+          suggestedReplacements,
+          placeholders,
+          fromPos,
+          clampedToPos,
+          annotatedTextFragment.getSubstringOfPlainText(fromPos, clampedToPos),
+        )
+
+      // When a diagnostic offers no replacement, this log line says whether
+      // LanguageTool sent none or the server dropped them.
+      if (restoredReplacements.size < suggestedReplacements.size) {
+        Logging.LOGGER.fine(
+          I18n.format(
+            "droppedSuggestions",
+            suggestedReplacements.size - restoredReplacements.size,
+            suggestedReplacements.size,
+            ruleId,
+            annotatedTextFragment.getSubstringOfPlainText(fromPos, clampedToPos),
+            suggestedReplacements,
+          ),
+        )
+      }
 
       return LanguageToolRuleMatch(
         ruleId,
@@ -143,7 +175,7 @@ data class LanguageToolRuleMatch(
         fromPos,
         clampedToPos,
         message,
-        suggestedReplacements,
+        restoredReplacements,
         type,
         annotatedTextFragment.codeFragment.languageShortCode,
       )
