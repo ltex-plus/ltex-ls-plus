@@ -314,6 +314,34 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
     )
   }
 
+  // A siunitx quantity, number or unit is one placeholder, and a list of them
+  // a plural placeholder: siunitx prints the number in the document's format,
+  // so the number as typed is not checked.
+  @Test
+  fun testSiunitx() {
+    assertPlainText(
+      "Ein Spieler von \\SI{1.8}{\\meter} steht \\qty[mode=text]{50}{\\metre} entfernt.\n",
+      "Ein Spieler von Dummy0 steht Dummy1 entfernt. ",
+    )
+    assertPlainText(
+      "Pixel von einigen \\si{\\micro\\meter}, also \\num{3.14} oder \\unit{\\kg}.\n",
+      "Pixel von einigen Dummy0, also Dummy1 oder Dummy2. ",
+    )
+    assertPlainText(
+      "Lengths from \\SIrange{1}{2}{\\meter} and \\qtyrange[mode=text]{1}{2}{\\meter}, " +
+        "values \\numrange{1}{2}, \\numproduct{1 x 2} and \\qtyproduct{1 x 2}{\\meter}.\n",
+      "Lengths from Dummy0 and Dummy1, values Dummy2, Dummy3 and Dummy4. ",
+    )
+    assertPlainText(
+      "The \\numlist{1;2;3}, \\qtylist{1;2}{\\meter} and \\SIlist[mode=text]{1;2}{\\meter} are lists.\n",
+      "The Dummies, Dummies and Dummies are lists. ",
+    )
+    assertPlainText(
+      "An angle of \\ang{30}, \\complexnum{1+2i} or \\complexqty{1+2i}{\\ohm} in \\tablenum{3.14}.\n",
+      "An angle of Dummy0, Dummy1 or Dummy2 in Dummy3. ",
+    )
+  }
+
   // Text in a formula is a label, checked after the text, and the formula is
   // one placeholder.
   @Test
