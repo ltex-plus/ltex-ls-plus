@@ -280,16 +280,17 @@ class DocumentChecker(
     return matches
   }
 
-  // Whether ltex.labels.disabledRules drops a match: it lies in a label, and its
-  // rule is listed there. Spelling is always checked in labels, except for the
-  // rules that ask for a capital or a small letter.
+  // Whether ltex.labels.disabledRules drops a match: it lies in a label of a
+  // formula, not of a footnote, and its rule is listed there. Spelling is
+  // always checked in labels, except for the rules that ask for a capital or a
+  // small letter.
   private fun isDisabledInLabel(
     match: LanguageToolRuleMatch,
     annotatedTextFragment: AnnotatedTextFragment,
     settings: Settings,
   ): Boolean {
     val isSpelling: Boolean = match.isUnknownWordRule() && !match.isCapitalizationRule()
-    return annotatedTextFragment.isInAppendedLabels(match.fromPos) &&
+    return annotatedTextFragment.isInAppendedLabelWithLabelRules(match.fromPos) &&
       !isSpelling &&
       RuleIdPattern.matchesAny(settings.labelsDisabledRules, match.ruleId)
   }
