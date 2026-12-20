@@ -21,6 +21,7 @@ import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeFragment
 import org.bsplines.ltexls.parsing.CodeFragmentizer
 import org.bsplines.ltexls.parsing.FragmentCache
+import org.bsplines.ltexls.parsing.FragmentCacheKey
 import org.bsplines.ltexls.parsing.plaintext.PlaintextAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.program.ProgramCommentRegexs
 import org.bsplines.ltexls.settings.HiddenFalsePositive
@@ -87,9 +88,12 @@ class DocumentChecker(
   private var offlineFallbackSettingsManager: SettingsManager? = null
 
   // True from the first check that used the fallback until the HTTP server
-  // answers again. Used to log the switch once in each direction and to clear
-  // the fragment cache when the server is back.
+  // answers again. Used to log the switch once in each direction.
   private var offlineFallbackActive = false
+
+  // The backend that answered the last request, so that its matches are cached
+  // under that backend's key; see getCacheKey.
+  private var lastRequestBackend: Backend = Backend.Configured
 
   // Set for a check while the laptop has no route to the HTTP server; the route
   // is checked once at the start of each check. The text is then converted
@@ -204,6 +208,7 @@ class DocumentChecker(
   ): List<LanguageToolRuleMatch> {
     val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
     var settings: Settings = codeFragment.settings
+    this.lastRequestBackend = Backend.Configured
 
     // On the HTTP path we let "auto" propagate to the server, which has a better
     // (ngram/fasttext) detector and honours preferredVariants. LanguageToolHttpInterface
@@ -314,10 +319,7 @@ class DocumentChecker(
       }
 
     if (this.offlineFallbackActive) {
-      // The cached matches of unchanged paragraphs came from the bundled
-      // LanguageTool. Drop them so the next check sends them to the server.
       this.offlineFallbackActive = false
-      this.fragmentCache.clear()
       Logging.LOGGER.info(
         I18n.format("languageToolHttpServerReachableAgain", settings.languageToolHttpServerUri),
       )
@@ -332,6 +334,7 @@ class DocumentChecker(
     e: LanguageToolHttpServerUnreachableException,
   ): List<LanguageToolRuleMatch> {
     if (!settings.languageToolHttpServerOfflineFallback) {
+      this.lastRequestBackend = Backend.None
       Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e.reason))
       return emptyList()
     }
@@ -344,6 +347,8 @@ class DocumentChecker(
     settings: Settings,
     e: LanguageToolHttpServerUnreachableException,
   ): List<LanguageToolRuleMatch> {
+    this.lastRequestBackend = Backend.OfflineFallback
+
     if (!this.offlineFallbackActive) {
       this.offlineFallbackActive = true
       Logging.LOGGER.warning(
@@ -538,10 +543,15 @@ class DocumentChecker(
       // is treated as a miss (re-checked), but slicing and maxRequestSize batching
       // below still apply. cacheParagraph() likewise skips the store when off.
       val cacheEnabled: Boolean = codeFragment.settings.paragraphCacheEnabled
+      // Without a route to the HTTP server, the paragraphs are checked by the
+      // bundled LanguageTool, so its earlier results are the ones to reuse.
+      val fallsBack: Boolean =
+        (this.routeFailure != null) && codeFragment.settings.languageToolHttpServerOfflineFallback
+      val lookupBackend: Backend = if (fallsBack) Backend.OfflineFallback else Backend.Configured
       val cached: List<CachedFragment?> =
         paragraphs.map {
           if (cacheEnabled) {
-            this.fragmentCache.get(FragmentCache.makeKey(document.uri, it.codeFragment))
+            this.fragmentCache.get(getCacheKey(document.uri, it.codeFragment, lookupBackend))
           } else {
             null
           }
@@ -646,7 +656,7 @@ class DocumentChecker(
       val paragraph: AnnotatedTextFragment = run[0]
       val relativeMatches: List<LanguageToolRuleMatch> =
         checkAnnotatedTextFragmentRelative(paragraph, null)
-      cacheParagraph(document.uri, paragraph, relativeMatches)
+      cacheParagraph(document.uri, paragraph, relativeMatches, this.lastRequestBackend)
       annotatedTextFragments.add(paragraph)
       matches.addAll(shiftMatchesToAbsolute(relativeMatches, paragraph.codeFragment, null))
       return
@@ -655,6 +665,7 @@ class DocumentChecker(
     val mergedFragment: AnnotatedTextFragment = mergeParagraphRun(run, document)
     val mergedMatches: List<LanguageToolRuleMatch> =
       checkAnnotatedTextFragmentRelative(mergedFragment, null)
+    val backend: Backend = this.lastRequestBackend
     val detectedLanguageShortCode: String = mergedFragment.codeFragment.languageShortCode
 
     var sourceOffset = 0
@@ -666,7 +677,7 @@ class DocumentChecker(
           .filter { (it.fromPos >= sourceOffset) && (it.fromPos < paragraphSourceEnd) }
           .map { it.copy(fromPos = it.fromPos - sourceOffset, toPos = it.toPos - sourceOffset) }
       paragraph.codeFragment.languageShortCode = detectedLanguageShortCode
-      cacheParagraph(document.uri, paragraph, relativeMatches)
+      cacheParagraph(document.uri, paragraph, relativeMatches, backend)
       annotatedTextFragments.add(paragraph)
       matches.addAll(shiftMatchesToAbsolute(relativeMatches, paragraph.codeFragment, null))
       sourceOffset += paragraphSourceLength
@@ -701,14 +712,19 @@ class DocumentChecker(
     )
   }
 
+  // Caches the matches of a paragraph under the key of the backend that checked
+  // it. A paragraph that no backend checked, as the HTTP server could not be
+  // reached and the fallback is off, is not cached: its empty result would hide
+  // its mistakes once the server is reachable again.
   private fun cacheParagraph(
     uri: String,
     paragraph: AnnotatedTextFragment,
     relativeMatches: List<LanguageToolRuleMatch>,
+    backend: Backend,
   ) {
-    if (!paragraph.codeFragment.settings.paragraphCacheEnabled) return
+    if (!paragraph.codeFragment.settings.paragraphCacheEnabled || (backend == Backend.None)) return
     this.fragmentCache.put(
-      FragmentCache.makeKey(uri, paragraph.codeFragment),
+      getCacheKey(uri, paragraph.codeFragment, backend),
       CachedFragment(
         paragraph.annotatedText,
         relativeMatches,
@@ -800,6 +816,39 @@ class DocumentChecker(
     annotatedText.parts.sumOf {
       if (it.type == TextPart.Type.FAKE_CONTENT) 0 else it.part.length
     }
+
+  // The key of a paragraph in the fragment cache. The key holds the settings,
+  // and with them the address of the HTTP server and the account, so each backend
+  // has its own entries. A paragraph checked by the bundled LanguageTool in place
+  // of an unreachable HTTP server gets the key it would have with the bundled
+  // LanguageTool as the configured backend, without a server address. Once the
+  // server can be reached again, the lookups use the server's key: the paragraphs
+  // checked by the bundled LanguageTool are sent to the server, and those that
+  // the server checked before are still found.
+  private fun getCacheKey(
+    uri: String,
+    codeFragment: CodeFragment,
+    backend: Backend,
+  ): FragmentCacheKey =
+    FragmentCache.makeKey(
+      uri,
+      if (backend == Backend.OfflineFallback) {
+        codeFragment.copy(settings = codeFragment.settings.copy(_languageToolHttpServerUri = ""))
+      } else {
+        codeFragment
+      },
+    )
+
+  private enum class Backend {
+    // The backend in the settings.
+    Configured,
+
+    // The bundled LanguageTool, in place of an HTTP server that cannot be reached.
+    OfflineFallback,
+
+    // None: the HTTP server cannot be reached and the fallback is off.
+    None,
+  }
 
   companion object {
     private const val MAX_LOG_TEXT_LENGTH = 100
