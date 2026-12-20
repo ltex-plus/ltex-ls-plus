@@ -208,37 +208,116 @@ class DocumentCheckerHttpServerUnreachableTest {
     }
   }
 
-  // Matches checked offline are cached under the same key as matches from the
-  // server. Once the server answers again, the cache is cleared so unchanged
-  // paragraphs are sent to the server on the next check.
+  // A request that fails during the check: the route to the server exists, but
+  // nothing listens on the port. The paragraphs are checked by the bundled
+  // LanguageTool and cached under its key. Once the server answers, an edit of
+  // one paragraph sends both: the edited one and the one checked offline.
   @Test
-  fun testCacheIsClearedWhenServerIsReachableAgain() {
+  fun testFallbackResultsAreRecheckedAfterEdit() {
     val port: Int = freePort()
-    val uri = "http://127.0.0.1:$port"
     val cache = FragmentCache()
     val checker =
       DocumentChecker(
-        SettingsManager(settings(uri, fallback = true, language = "en-US")),
+        SettingsManager(settings("http://127.0.0.1:$port", fallback = true, language = "en-US")),
         cache,
       )
-    val offlineText = "This is qwertyunknownone.\n\nThis is qwertyunknowntwo.\n"
 
-    val (offlineMatches, _) = checker.check(createDocument(offlineText))
+    val (offlineMatches, _) =
+      checker.check(createDocument("This is qwertyunknownone.\n\nThis is qwertyunknowntwo.\n"))
     assertEquals(2, offlineMatches.count { it.isUnknownWordRule() })
     assertEquals(2, cache.size)
 
-    val requestCount = AtomicInteger()
-    val server = startServer(200, EMPTY_RESPONSE, port, requestCount)
+    val requestTexts: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
+    val server = startServer(200, EMPTY_RESPONSE, port, requestTexts = requestTexts)
     try {
-      // Only the edited second paragraph misses the cache and reaches the server.
-      checker.check(createDocument("This is qwertyunknownone.\n\nThis is fine.\n"))
-      assertEquals(1, requestCount.get())
-      assertEquals(1, cache.size)
-
-      // The first paragraph's offline result was dropped, so it is sent now.
       val (onlineMatches, _) =
         checker.check(createDocument("This is qwertyunknownone.\n\nThis is fine.\n"))
-      assertEquals(2, requestCount.get())
+      assertEquals(1, requestTexts.size)
+      assertTrue(requestTexts[0].contains("qwertyunknownone"), requestTexts[0])
+      assertTrue(requestTexts[0].contains("This is fine"), requestTexts[0])
+      assertEquals(emptyList(), onlineMatches)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  // No route to the server at the start of a check. Offline, both paragraphs are
+  // checked by the bundled LanguageTool, as the server's result for the first is
+  // not the bundled LanguageTool's. Once the server is back, the first paragraph
+  // is found under the server's key and not sent again; only the second is.
+  @Test
+  fun testServerResultsAreKeptAcrossFallback() {
+    val requestTexts: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
+    val server = startServer(200, EMPTY_RESPONSE, requestTexts = requestTexts)
+    var offline = false
+
+    try {
+      val checker =
+        DocumentChecker(
+          SettingsManager(settings(serverUri(server), fallback = true, language = "en-US")),
+          FragmentCache(),
+        ) {
+          if (offline) LanguageToolHttpServerUnreachableException(IOException("offline")) else null
+        }
+
+      checker.check(createDocument("This is qwertyunknownone.\n\nThis is fine.\n"))
+      assertEquals(1, requestTexts.size)
+
+      offline = true
+      val text = "This is qwertyunknownone.\n\nThis is qwertyunknowntwo.\n"
+      val (offlineMatches, _) = checker.check(createDocument(text))
+      assertEquals(1, requestTexts.size)
+      assertEquals(2, offlineMatches.count { it.isUnknownWordRule() })
+
+      offline = false
+      checker.check(createDocument(text))
+      assertEquals(2, requestTexts.size)
+      assertTrue(requestTexts[1].contains("qwertyunknowntwo"), requestTexts[1])
+      assertTrue(!requestTexts[1].contains("qwertyunknownone"), requestTexts[1])
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  // With the fallback off, a check without a route to the server checks
+  // nothing. Its empty result is not cached, so the paragraph is sent once the
+  // server can be reached.
+  @Test
+  fun testUncheckedParagraphIsNotCached() {
+    val cache = FragmentCache()
+    val checker =
+      DocumentChecker(
+        SettingsManager(settings(unreachableUri(), fallback = null, language = "en-US")),
+        cache,
+      )
+    val (matches, _) = checker.check(createDocument("This is qwertyunknownone.\n"))
+    assertEquals(emptyList(), matches)
+    assertEquals(0, cache.size)
+  }
+
+  // A check without an edit once the server answers again, such as a check of
+  // the whole document asked for by the user: the paragraphs checked by the
+  // bundled LanguageTool are sent to the server.
+  @Test
+  fun testFallbackResultsAreRecheckedWithoutEdit() {
+    val port: Int = freePort()
+    val checker =
+      DocumentChecker(
+        SettingsManager(settings("http://127.0.0.1:$port", fallback = true, language = "en-US")),
+        FragmentCache(),
+      )
+    val text = "This is qwertyunknownone.\n\nThis is qwertyunknowntwo.\n"
+
+    val (offlineMatches, _) = checker.check(createDocument(text))
+    assertEquals(2, offlineMatches.count { it.isUnknownWordRule() })
+
+    val requestTexts: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
+    val server = startServer(200, EMPTY_RESPONSE, port, requestTexts = requestTexts)
+    try {
+      val (onlineMatches, _) = checker.check(createDocument(text))
+      assertEquals(1, requestTexts.size)
+      assertTrue(requestTexts[0].contains("qwertyunknownone"), requestTexts[0])
+      assertTrue(requestTexts[0].contains("qwertyunknowntwo"), requestTexts[0])
       assertEquals(emptyList(), onlineMatches)
     } finally {
       server.stop(0)
@@ -331,10 +410,17 @@ class DocumentCheckerHttpServerUnreachableTest {
       body: String,
       port: Int = 0,
       requestCount: AtomicInteger = AtomicInteger(),
+      requestTexts: MutableList<String> = ArrayList(),
     ): HttpServer {
       val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", port), 0)
       server.createContext("/v2/check") { exchange ->
         requestCount.incrementAndGet()
+        requestTexts.add(
+          java.net.URLDecoder.decode(
+            String(exchange.requestBody.readAllBytes(), Charsets.UTF_8),
+            Charsets.UTF_8,
+          ),
+        )
         val bytes: ByteArray = body.toByteArray()
         exchange.sendResponseHeaders(statusCode, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
