@@ -60,8 +60,9 @@ internal object PlaceholderRestorer {
     val replacementOutsideWords: String = removeWords(replacement, words)
     val matchedTextOutsideWords: String = removeWords(matchedText, words)
 
-    return words.any { word: String ->
-      val number: String = TRAILING_NUMBER_REGEX.find(word)?.value ?: return@any false
+    val numbers: List<String> = words.flatMap { NUMBER_REGEX.findAll(it).map { it.value } }
+
+    return numbers.any { number: String ->
       val numberRegex = Regex("(?<![0-9])$number(?![0-9])")
       numberRegex.findAll(replacementOutsideWords).count() >
         numberRegex.findAll(matchedTextOutsideWords).count()
@@ -106,7 +107,8 @@ internal object PlaceholderRestorer {
     word: String,
   ): Boolean = (word in text) && getRegex(word).containsMatchIn(text)
 
-  private val TRAILING_NUMBER_REGEX = Regex("[0-9]+$")
+  // A placeholder has one number, a citation one or two: `[3]`, `[3, 4]`.
+  private val NUMBER_REGEX = Regex("[0-9]+")
 
   // `Dummy1` must not match the start of `Dummy12`.
   private fun getRegex(text: String): Regex = Regex(Regex.escape(text) + "(?![0-9])")
