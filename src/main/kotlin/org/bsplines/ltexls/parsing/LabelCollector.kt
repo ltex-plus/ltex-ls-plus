@@ -65,8 +65,9 @@ class LabelCollector {
       this.labelList.add(label.shifted(sourcePos))
 
       for (word: String in label.placeholders.flatMap { it.words }) {
-        val number: Int = TRAILING_NUMBER_REGEX.find(word)?.value?.toInt() ?: continue
-        nextCounter = maxOf(nextCounter, number + 1)
+        for (number: MatchResult in NUMBER_REGEX.findAll(word)) {
+          nextCounter = maxOf(nextCounter, number.value.toInt() + 1)
+        }
       }
     }
 
@@ -142,6 +143,7 @@ class LabelCollector {
   }
 
   companion object {
-    private val TRAILING_NUMBER_REGEX = Regex("[0-9]+$")
+    // A placeholder has one number, a citation one or two: `[3]`, `[3, 4]`.
+    private val NUMBER_REGEX = Regex("[0-9]+")
   }
 }

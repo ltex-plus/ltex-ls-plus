@@ -454,7 +454,7 @@ class LanguageToolRuleMatchTest {
   fun testPlaceholdersAreRestoredWithPunctuationAndPairs() {
     val fragment: AnnotatedTextFragment =
       buildLatexFragment(
-        "We use \$x.\$ Then \\cite{a}\$y\$ holds.\n",
+        "We use \$x.\$ Then \\ref{a}\$y\$ holds.\n",
         Settings(_languageShortCode = "en-US"),
       )
     assertEquals("We use Ina0. Then Dummy1Dummy2 holds. ", fragment.annotatedText.plainText)
@@ -471,6 +471,34 @@ class LanguageToolRuleMatchTest {
         "Message",
         listOf("Then Dummy1Dummy2,", "Then Dummy1"),
       )
-    assertEquals(listOf("Then \\cite{a}\$y\$,"), pairMatch.suggestedReplacements)
+    assertEquals(listOf("Then \\ref{a}\$y\$,"), pairMatch.suggestedReplacements)
+  }
+
+  // A citation is sent as `[0]`. A suggestion that keeps it gets the citation
+  // back. One that has it outside the match, or cuts it, is not offered, as
+  // applying it would write `[0]` or `0]` into the source.
+  @Test
+  fun testCitationPlaceholdersAreRestoredInSuggestions() {
+    val fragment: AnnotatedTextFragment =
+      buildLatexFragment(
+        "They have been designed~\\cite{a}, but not tested.\n",
+        Settings(_languageShortCode = "en-US"),
+      )
+    assertEquals(
+      "They have been designed\u00a0[0], but not tested. ",
+      fragment.annotatedText.plainText,
+    )
+
+    val match: LanguageToolRuleMatch =
+      matchFragment(fragment, "designed", "\\cite{a}", "Message", listOf("designed as [0]"))
+    assertEquals(listOf("designed as ~\\cite{a}"), match.suggestedReplacements)
+
+    val wordMatch: LanguageToolRuleMatch =
+      matchFragment(fragment, "designed", "designed", "Message", listOf("designed as [0]"))
+    assertEquals(emptyList(), wordMatch.suggestedReplacements)
+
+    val cutMatch: LanguageToolRuleMatch =
+      matchFragment(fragment, "\\cite{a}", ",", "Message", listOf("0],"))
+    assertEquals(emptyList(), cutMatch.suggestedReplacements)
   }
 }
