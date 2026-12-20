@@ -25,14 +25,16 @@ class DummyGeneratorTest {
       (plural: Boolean, vowel: Boolean, premium: Boolean) in
       flags.flatMap { p -> flags.flatMap { v -> flags.map { Triple(p, v, it) } } }
       ) {
-        val placeholder: String =
-          DummyGenerator
-            .getInstance(plural = plural, vowel = vowel)
-            .generate(language, 7, languageToolPremium = premium)
-        assertTrue(
-          !placeholder.endsWith("7") || DummyGenerator.NUMBERED_DUMMY_REGEX.matches(placeholder),
-          "$placeholder ($language, plural=$plural)",
-        )
+        for (citation: Boolean in flags) {
+          val placeholder: String =
+            DummyGenerator
+              .getInstance(plural = plural, vowel = vowel, citation = citation)
+              .generate(language, 7, languageToolPremium = premium)
+          assertTrue(
+            !placeholder.contains("7") || DummyGenerator.NUMBERED_DUMMY_REGEX.matches(placeholder),
+            "$placeholder ($language, plural=$plural, citation=$citation)",
+          )
+        }
       }
     }
   }
@@ -40,7 +42,8 @@ class DummyGeneratorTest {
   @Test
   fun testRegexStringEscapesSpecialCharacters() {
     assertEquals(
-      "(?:Dummy|Ina|KiloTango|Jimmy-|Dummy-|Maniquí-|Dummy\\+|Atrapa-|Dumma-|Maniquíes-|Dummy's\\+)[0-9]+",
+      "(?:(?:Dummy|Ina|KiloTango|Jimmy-|Dummy-|Maniquí-|Dummy\\+|Atrapa-|Dumma-|Maniquíes-|" +
+        "Dummy's\\+)[0-9]+|\\[[0-9]+(?:, [0-9]+)?\\])",
       DummyGenerator.NUMBERED_DUMMY_REGEX_STRING,
     )
   }

@@ -855,12 +855,9 @@ class LatexAnnotatedTextBuilder(
 
     val dummy: String =
       if (isTextMode(this.curMode)) {
-        dummyGenerator.generate(
-          this.language,
-          this.dummyCounter++,
-          startsWithVowel,
-          this.languageToolPremium,
-        )
+        dummyGenerator
+          .generate(this.language, this.dummyCounter, startsWithVowel, this.languageToolPremium)
+          .also { this.dummyCounter += dummyGenerator.numbersUsed }
       } else if (this.isMathEmpty) {
         if (this.curMode == Mode.DisplayMath) {
           if (this.lastSpace.isEmpty()) " " else ""
