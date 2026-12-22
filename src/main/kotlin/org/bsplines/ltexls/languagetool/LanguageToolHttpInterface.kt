@@ -42,11 +42,20 @@ import java.time.Duration
 // name that cannot be resolved and for a refused connection), or, with
 // ltex.languageToolHttpServerOfflineFallback on, the check was not answered
 // within ltex.languageToolHttpServerTimeoutSeconds. Any HTTP response, whatever
-// its status, means the server was reached. DocumentChecker logs the failure
+// its status, means the server was reached. DocumentChecker tells the user
 // or, with the offline fallback on, checks with the bundled LanguageTool.
 class LanguageToolHttpServerUnreachableException(
   val reason: IOException,
 ) : RuntimeException(reason)
+
+// Thrown when the text was not checked, as the server gave no answer and the
+// offline fallback is off or does not apply: the server could not be reached, did
+// not answer within ltex.languageToolHttpServerTimeoutSeconds, or the connection
+// broke during the check. The message is meant for the user.
+class LanguageToolHttpServerUnansweredException(
+  message: String,
+  val reason: IOException,
+) : RuntimeException(message, reason)
 
 // Thrown when the server answered the check with a status other than 200, for
 // example 403 for a wrong LanguageTool Premium username or API key, 413 for a
@@ -167,11 +176,13 @@ class LanguageToolHttpInterface(
     return result
   }
 
-  // Sends the check and returns the response, or logs the failure and returns
-  // null. Throws LanguageToolHttpServerUnreachableException when the laptop
-  // has no route to the server or a new connection fails, and, with the
-  // offline fallback on, when no answer came within
-  // ltex.languageToolHttpServerTimeoutSeconds.
+  // Sends the check and returns the response, or null when interrupted. Throws
+  // LanguageToolHttpServerUnreachableException when a new connection fails, and,
+  // with the offline fallback on, when no answer came within
+  // ltex.languageToolHttpServerTimeoutSeconds. Throws
+  // LanguageToolHttpServerUnansweredException when no answer came in time with the
+  // fallback off, and when the connection broke.
+  @Suppress("ThrowsCount")
   private fun sendCheck(
     requestBody: String,
     settings: Settings,
@@ -195,20 +206,22 @@ class LanguageToolHttpInterface(
       this.httpClient.shutdownNow()
       this.httpClient = HttpClient.newHttpClient()
 
-      if (settings.languageToolHttpServerOfflineFallback) {
-        throw LanguageToolHttpServerUnreachableException(e)
+      throw if (settings.languageToolHttpServerOfflineFallback) {
+        LanguageToolHttpServerUnreachableException(e)
+      } else {
+        LanguageToolHttpServerUnansweredException(
+          I18n.format("languageToolHttpServerDidNotAnswer", this.uri?.authority, timeoutSeconds),
+          e,
+        )
       }
-
-      Logging.LOGGER.severe(
-        I18n.format("languageToolHttpServerDidNotAnswer", e, timeoutSeconds),
-      )
-      null
     } catch (e: InterruptedException) {
       Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e))
       null
     } catch (e: IOException) {
-      Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e))
-      null
+      throw LanguageToolHttpServerUnansweredException(
+        I18n.format("languageToolHttpServerConnectionFailed", this.uri?.authority, e.toString()),
+        e,
+      )
     }
   }
 

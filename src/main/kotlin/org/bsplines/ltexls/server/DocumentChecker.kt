@@ -11,6 +11,7 @@ package org.bsplines.ltexls.server
 import org.apache.commons.text.StringEscapeUtils
 import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerRejectedException
+import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnansweredException
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableException
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
@@ -41,6 +42,7 @@ import org.languagetool.markup.AnnotatedTextBuilder
 import org.languagetool.markup.TextPart
 import java.io.OutputStream
 import java.io.PrintStream
+import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import java.util.logging.Level
@@ -112,6 +114,16 @@ class DocumentChecker(
   // status other than 413, such as 403 for a wrong API key: the other requests
   // of the check would be rejected too, so they are not sent.
   private var isCheckStopped = false
+
+  // Whether the HTTP server answered, or did not answer, a request of this check.
+  private var hasAnsweredRequest = false
+  private var hasUnansweredRequest = false
+
+  // The addresses of the HTTP servers for which the user has been shown that the
+  // server gave no answer. An address is removed after a check in which the server
+  // answered every request. A laptop is often offline, and a document is checked
+  // after every change, so the message is shown once, for all documents.
+  private val serversShownWithoutAnswer: MutableSet<String> = HashSet()
 
   // The errors of the last check, each of which left text unchecked. Contains
   // the paragraphs that were rejected as too long and come from the cache.
@@ -271,13 +283,8 @@ class DocumentChecker(
           annotatedTextFragment,
           settings,
         )
-      } catch (e: LanguageToolHttpServerRejectedException) {
-        reportRejection(e, annotatedTextFragment, rangeStartPos)
-        return FragmentCheck.Rejected(e.statusCode, e.message.orEmpty())
       } catch (e: RuntimeException) {
-        Tools.rethrowCancellationException(e)
-        Logging.LOGGER.severe(I18n.format("languageToolFailed", e))
-        return FragmentCheck.Checked(emptyList())
+        return reportFailedRequest(e, annotatedTextFragment, rangeStartPos)
       }
 
     if (Logging.LOGGER.isLoggable(Level.FINER)) {
@@ -316,6 +323,30 @@ class DocumentChecker(
       RuleIdPattern.matchesAny(settings.labelsDisabledRules, match.ruleId)
   }
 
+  // Reports a request that failed, and returns the result for its text.
+  private fun reportFailedRequest(
+    e: RuntimeException,
+    annotatedTextFragment: AnnotatedTextFragment,
+    rangeStartPos: Int?,
+  ): FragmentCheck =
+    when (e) {
+      is LanguageToolHttpServerRejectedException -> {
+        reportRejection(e, annotatedTextFragment, rangeStartPos)
+        FragmentCheck.Rejected(e.statusCode, e.message.orEmpty())
+      }
+
+      is LanguageToolHttpServerUnansweredException -> {
+        reportMissingAnswer(e)
+        FragmentCheck.Unanswered
+      }
+
+      else -> {
+        Tools.rethrowCancellationException(e)
+        Logging.LOGGER.severe(I18n.format("languageToolFailed", e))
+        FragmentCheck.Checked(emptyList())
+      }
+    }
+
   // Logs a rejected request and shows it to the user, unless ltex.errorReporting
   // asks for a diagnostic, which is made from checkErrors. A request rejected as
   // too long (413) names the lines of its text, and the other requests of the
@@ -340,6 +371,25 @@ class DocumentChecker(
 
     if (this.settingsManager.settings.errorReporting == Settings.ErrorReporting.Message) {
       this.showErrorMessage(checkError.message)
+    }
+  }
+
+  // Logs a request that got no answer from the HTTP server and tells the user, with
+  // a message (see serversShownWithoutAnswer) or a diagnostic (see checkErrors). Several
+  // requests of a check without an answer have one cause, so they are one error.
+  private fun reportMissingAnswer(e: LanguageToolHttpServerUnansweredException) {
+    val message: String = e.message.orEmpty()
+    Logging.LOGGER.severe(message + " " + I18n.format(e.reason))
+    if (!this.hasUnansweredRequest) this.checkErrors += CheckError(message)
+    this.hasUnansweredRequest = true
+
+    val settings: Settings = this.settingsManager.settings
+
+    if (
+      (settings.errorReporting == Settings.ErrorReporting.Message) &&
+      this.serversShownWithoutAnswer.add(settings.languageToolHttpServerUri)
+    ) {
+      this.showErrorMessage(message)
     }
   }
 
@@ -413,8 +463,8 @@ class DocumentChecker(
 
   // Checks with the configured backend. If that is an HTTP server that cannot be
   // reached, either checks with the bundled LanguageTool
-  // (ltex.languageToolHttpServerOfflineFallback) or logs the failure and reports
-  // no matches.
+  // (ltex.languageToolHttpServerOfflineFallback) or throws
+  // LanguageToolHttpServerUnansweredException.
   private fun checkWithBackend(
     languageToolInterface: LanguageToolInterface,
     annotatedTextFragment: AnnotatedTextFragment,
@@ -436,6 +486,8 @@ class DocumentChecker(
         return checkWhenUnreachable(annotatedTextFragment, settings, e)
       }
 
+    this.hasAnsweredRequest = true
+
     if (this.offlineFallbackActive) {
       this.offlineFallbackActive = false
       Logging.LOGGER.info(
@@ -452,9 +504,13 @@ class DocumentChecker(
     e: LanguageToolHttpServerUnreachableException,
   ): List<LanguageToolRuleMatch> {
     if (!settings.languageToolHttpServerOfflineFallback) {
-      this.lastRequestBackend = Backend.None
-      Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e.reason))
-      return emptyList()
+      throw LanguageToolHttpServerUnansweredException(
+        I18n.format(
+          "languageToolHttpServerUnreachable",
+          URI.create(settings.languageToolHttpServerUri).authority,
+        ),
+        e.reason,
+      )
     }
 
     return checkWithOfflineFallback(annotatedTextFragment, settings, e)
@@ -615,6 +671,8 @@ class DocumentChecker(
       if (originalSettings.languageToolHttpServerUri.isNotEmpty()) this.findRouteFailure() else null
     this.isCheckStopped = false
     this.checkErrors = emptyList()
+    this.hasAnsweredRequest = false
+    this.hasUnansweredRequest = false
     val rangeStartPos: Int? = if (range != null) document.convertPosition(range.start) else null
 
     try {
@@ -634,6 +692,10 @@ class DocumentChecker(
       return Pair(matches, annotatedTextFragments)
     } finally {
       this.settingsManager.settings = originalSettings
+
+      if (this.hasAnsweredRequest && !this.hasUnansweredRequest) {
+        this.serversShownWithoutAnswer.remove(originalSettings.languageToolHttpServerUri)
+      }
     }
   }
 
@@ -878,9 +940,7 @@ class DocumentChecker(
   }
 
   // Caches the matches of a paragraph under the key of the backend that checked
-  // it. A paragraph that no backend checked, as the HTTP server could not be
-  // reached and the fallback is off, is not cached: its empty result would hide
-  // its mistakes once the server is reachable again.
+  // it.
   private fun cacheParagraph(
     uri: String,
     paragraph: AnnotatedTextFragment,
@@ -888,7 +948,7 @@ class DocumentChecker(
     backend: Backend,
     rejectionMessage: String? = null,
   ) {
-    if (!paragraph.codeFragment.settings.paragraphCacheEnabled || (backend == Backend.None)) return
+    if (!paragraph.codeFragment.settings.paragraphCacheEnabled) return
     this.fragmentCache.put(
       getCacheKey(uri, paragraph.codeFragment, backend),
       CachedFragment(
@@ -989,8 +1049,8 @@ class DocumentChecker(
     }
 
   // The result of one request to LanguageTool. Only a Checked result is cached,
-  // and a paragraph rejected as too long: a text that was rejected or not sent
-  // is sent again on the next check.
+  // and a paragraph rejected as too long: a text that was rejected, not answered
+  // or not sent is sent again on the next check.
   private sealed interface FragmentCheck {
     val matches: List<LanguageToolRuleMatch>
       get() = emptyList()
@@ -1004,6 +1064,9 @@ class DocumentChecker(
       val statusCode: Int,
       val message: String,
     ) : FragmentCheck
+
+    // The HTTP server gave no answer, see reportMissingAnswer.
+    data object Unanswered : FragmentCheck
 
     // Not sent, as an earlier request of the check was rejected.
     data object Skipped : FragmentCheck
@@ -1037,9 +1100,6 @@ class DocumentChecker(
 
     // The bundled LanguageTool, in place of an HTTP server that cannot be reached.
     OfflineFallback,
-
-    // None: the HTTP server cannot be reached and the fallback is off.
-    None,
   }
 
   companion object {
