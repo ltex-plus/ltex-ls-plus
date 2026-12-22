@@ -52,6 +52,8 @@ class LtexTextDocumentItem(
 
   private val lineStartPosList: MutableList<Int> = ArrayList()
   private var checkingResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>>? = null
+  private var checkErrors: List<CheckError> = emptyList()
+  private var errorDiagnostics: List<Diagnostic> = emptyList()
   private var cancellationCounter = 0
 
   init {
@@ -320,7 +322,12 @@ class LtexTextDocumentItem(
       check(range, useCache)
 
     val matches: List<LanguageToolRuleMatch> = checkingResult.first
-    val diagnostics = ArrayList<Diagnostic>()
+    this.errorDiagnostics =
+      when (this.languageServer.settingsManager.settings.errorReporting) {
+        Settings.ErrorReporting.Message -> emptyList()
+        Settings.ErrorReporting.Diagnostic -> this.checkErrors.map { it.toDiagnostic() }
+      }
+    val diagnostics = ArrayList<Diagnostic>(this.errorDiagnostics)
 
     for (match: LanguageToolRuleMatch in matches) {
       diagnostics.add(this.languageServer.codeActionProvider.createDiagnostic(match, this))
@@ -342,8 +349,11 @@ class LtexTextDocumentItem(
       )
     val caretRange = Range(beforeCaretPosition, this.caretPosition)
 
+    // An error is not about the text at the caret, so it is not held back.
     for (diagnostic: Diagnostic in diagnosticsCache) {
-      if (!Tools.areRangesIntersecting(diagnostic.range, caretRange)) {
+      if (this.errorDiagnostics.any { it === diagnostic } ||
+        !Tools.areRangesIntersecting(diagnostic.range, caretRange)
+      ) {
         diagnosticsNotAtCaret.add(diagnostic)
       }
     }
@@ -440,6 +450,7 @@ class LtexTextDocumentItem(
       val checkingResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
         this.languageServer.documentChecker.check(this, range)
       this.checkingResult = checkingResult
+      this.checkErrors = this.languageServer.documentChecker.checkErrors
 
       return checkingResult
     } finally {

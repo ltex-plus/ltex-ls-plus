@@ -188,6 +188,20 @@ class SettingsTest {
     }
   }
 
+  @Test
+  fun testErrorReporting() {
+    val jsonSettings = JsonObject()
+    assertEquals(
+      Settings.ErrorReporting.Message,
+      Settings.fromJson(jsonSettings, null).errorReporting,
+    )
+    jsonSettings.addProperty("errorReporting", "diagnostic")
+    assertEquals(
+      Settings.ErrorReporting.Diagnostic,
+      Settings.fromJson(jsonSettings, null).errorReporting,
+    )
+  }
+
   // ltex.dollarMath maps language IDs to booleans; a language it does not list
   // keeps dollar math.
   @Test

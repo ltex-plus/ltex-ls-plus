@@ -8,13 +8,19 @@
 
 package org.bsplines.ltexls.server
 
+import com.google.gson.JsonObject
 import com.sun.net.httpserver.HttpServer
 import org.bsplines.ltexls.client.MockLtexLanguageClient
 import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.parsing.FragmentCache
 import org.bsplines.ltexls.settings.Settings
 import org.bsplines.ltexls.settings.SettingsManager
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.MessageType
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -273,6 +279,95 @@ class DocumentCheckerHttpServerRejectedTest {
     }
   }
 
+  // With ltex.errorReporting set to "diagnostic", the rejection is published at
+  // the start of the document, and no message is shown. The caret, which is there
+  // after the edit, does not hold it back.
+  @Test
+  fun testRejectionIsPublishedAsDiagnostic() {
+    val server = startServer(listOf(Pair(403, AUTH_EXCEPTION)))
+    try {
+      val languageServer = LtexLanguageServer()
+      val languageClient = MockLtexLanguageClient(errorDiagnosticConfiguration(server))
+      languageServer.connect(languageClient)
+      val document = LtexTextDocumentItem(languageServer, "untitled:rejected.md", "markdown", 1, "")
+      document.applyTextChangeEvent(
+        TextDocumentContentChangeEvent(Range(Position(0, 0), Position(0, 0)), "a"),
+      )
+      document.caretPosition = Position(0, 0)
+      document.checkAndPublishDiagnosticsWithoutCache()
+
+      val diagnostic: Diagnostic =
+        languageClient.publishDiagnosticsParamsList
+          .single()
+          .diagnostics
+          .single()
+      assertEquals(Range(Position(0, 0), Position(0, 0)), diagnostic.range)
+      assertEquals(DiagnosticSeverity.Error, diagnostic.severity)
+      assertEquals(true, diagnostic.message.left.contains("No user found"))
+      assertEquals(emptyList(), languageClient.showMessageParamsList)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  // A paragraph rejected as too long gets the diagnostic at its start, on every
+  // check, although the second one takes the paragraph from the cache, and at
+  // its new position when text is inserted above it. Once it is gone, so is the
+  // diagnostic.
+  @Test
+  fun testTooLongIsPublishedAsDiagnosticOnEveryCheck() {
+    val requestCount = AtomicInteger()
+    val server =
+      startServer(requestCount) { _: Int, request: String ->
+        if (request.contains("qwertytoolong")) {
+          Pair(413, "Error: Your text exceeds the limit\n")
+        } else {
+          Pair(200, EMPTY_RESPONSE)
+        }
+      }
+    try {
+      val languageServer = LtexLanguageServer()
+      val configuration: JsonObject = errorDiagnosticConfiguration(server)
+      configuration.addProperty("maxRequestSize", MAX_REQUEST_SIZE)
+      val languageClient = MockLtexLanguageClient(configuration)
+      languageServer.connect(languageClient)
+      val document =
+        LtexTextDocumentItem(
+          languageServer,
+          "untitled:rejected.md",
+          "markdown",
+          1,
+          THREE_PARAGRAPHS,
+        )
+
+      document.checkAndPublishDiagnosticsWithoutCache()
+      document.checkAndPublishDiagnosticsWithoutCache()
+      assertEquals(3, requestCount.get())
+      document.text = "A new first paragraph is here.\n\n$THREE_PARAGRAPHS"
+      document.checkAndPublishDiagnosticsWithoutCache()
+      assertEquals(4, requestCount.get())
+      document.text = "The first paragraph is fine.\n"
+      document.checkAndPublishDiagnosticsWithoutCache()
+
+      val published: List<List<Pair<Position, String>>> =
+        languageClient.publishDiagnosticsParamsList.map { params ->
+          params.diagnostics.map { Pair(it.range.start, it.message.left.substringAfter("limit ")) }
+        }
+      assertEquals(
+        listOf(
+          listOf(Pair(Position(2, 0), "(lines 3–4)")),
+          listOf(Pair(Position(2, 0), "(lines 3–4)")),
+          listOf(Pair(Position(4, 0), "(lines 5–6)")),
+          emptyList(),
+        ),
+        published,
+      )
+      assertEquals(emptyList(), languageClient.showMessageParamsList)
+    } finally {
+      server.stop(0)
+    }
+  }
+
   @Test
   fun testRejectionReason() {
     assertEquals(
@@ -322,6 +417,16 @@ class DocumentCheckerHttpServerRejectedTest {
         _languageToolHttpServerOfflineFallback = true,
         _maxRequestSize = maxRequestSize,
       )
+
+    private fun errorDiagnosticConfiguration(server: HttpServer): JsonObject {
+      val configuration = JsonObject()
+      configuration.addProperty("errorReporting", "diagnostic")
+      configuration.addProperty(
+        "languageToolHttpServerUri",
+        "http://127.0.0.1:${server.address.port}",
+      )
+      return configuration
+    }
 
     private fun createDocument(code: String): LtexTextDocumentItem =
       LtexTextDocumentItem(LtexLanguageServer(), "untitled:rejected.md", "markdown", 1, code)
