@@ -53,6 +53,10 @@ class CachedFragment(
   // The language actually used to check this fragment. For ltex.language="auto"
   // this is the detected language; restoring it on a hit lets us skip detection.
   val detectedLanguageShortCode: String,
+  // Why the HTTP server rejected this fragment as too long, or null if it was
+  // checked. With ltex.errorReporting set to "diagnostic", every check publishes
+  // the error again, also when the fragment comes from the cache.
+  val rejectionMessage: String? = null,
 ) {
   @Volatile
   var lastAccessMillis: Long = 0
@@ -135,7 +139,7 @@ class FragmentCache(
     //
     // The fingerprint deliberately errs toward over-inclusion: result-irrelevant
     // settings (logLevel, completionEnabled, diagnosticSeverity, checkFrequency,
-    // clearDiagnosticsWhenClosingFile), the retention-only
+    // clearDiagnosticsWhenClosingFile, errorReporting), the retention-only
     // paragraphCacheTtlMinutes, and the cache-control paragraphCacheEnabled are
     // excluded; everything else that plausibly changes matches or text extraction
     // is included. Over-inclusion only costs an occasional extra recheck, never a

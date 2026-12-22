@@ -32,6 +32,7 @@ import org.bsplines.ltexls.settings.SettingsManager
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import org.bsplines.ltexls.tools.Tools
+import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.languagetool.DetectedLanguage
 import org.languagetool.language.identifier.SimpleLanguageIdentifier
@@ -111,6 +112,11 @@ class DocumentChecker(
   // status other than 413, such as 403 for a wrong API key: the other requests
   // of the check would be rejected too, so they are not sent.
   private var isCheckStopped = false
+
+  // The errors of the last check, each of which left text unchecked. Contains
+  // the paragraphs that were rejected as too long and come from the cache.
+  var checkErrors: List<CheckError> = emptyList()
+    private set
 
   private fun fragmentizeDocument(
     document: LtexTextDocumentItem,
@@ -267,7 +273,7 @@ class DocumentChecker(
         )
       } catch (e: LanguageToolHttpServerRejectedException) {
         reportRejection(e, annotatedTextFragment, rangeStartPos)
-        return FragmentCheck.Rejected(e.statusCode)
+        return FragmentCheck.Rejected(e.statusCode, e.message.orEmpty())
       } catch (e: RuntimeException) {
         Tools.rethrowCancellationException(e)
         Logging.LOGGER.severe(I18n.format("languageToolFailed", e))
@@ -310,34 +316,58 @@ class DocumentChecker(
       RuleIdPattern.matchesAny(settings.labelsDisabledRules, match.ruleId)
   }
 
-  // Logs a rejected request and shows it to the user. A request rejected as too
-  // long (413) names the lines of its text, and the other requests of the check
-  // are still sent. After any other status, the check stops.
+  // Logs a rejected request and shows it to the user, unless ltex.errorReporting
+  // asks for a diagnostic, which is made from checkErrors. A request rejected as
+  // too long (413) names the lines of its text, and the other requests of the
+  // check are still sent. After any other status, the check stops.
   private fun reportRejection(
     e: LanguageToolHttpServerRejectedException,
     annotatedTextFragment: AnnotatedTextFragment,
     rangeStartPos: Int?,
   ) {
-    var message: String = e.message.orEmpty()
+    val isTooLong: Boolean =
+      (e.statusCode == LanguageToolHttpServerRejectedException.STATUS_CODE_TOO_LONG)
+    val checkError: CheckError =
+      if (isTooLong) {
+        createTooLongError(e.message.orEmpty(), annotatedTextFragment, rangeStartPos)
+      } else {
+        CheckError(e.message.orEmpty())
+      }
+    if (!isTooLong) this.isCheckStopped = true
 
-    if (e.statusCode == LanguageToolHttpServerRejectedException.STATUS_CODE_TOO_LONG) {
-      val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
-      val fromPos: Int = codeFragment.fromPos + (rangeStartPos ?: 0)
-      val toPos: Int = fromPos + codeFragment.code.trimEnd().length
-      val fromLine: Int = annotatedTextFragment.document.convertPosition(fromPos).line + 1
-      val toLine: Int = annotatedTextFragment.document.convertPosition(toPos).line + 1
-      message =
-        if (fromLine == toLine) {
-          I18n.format("languageToolHttpServerRejectedCheckAtLine", message, fromLine)
-        } else {
-          I18n.format("languageToolHttpServerRejectedCheckAtLines", message, fromLine, toLine)
-        }
-    } else {
-      this.isCheckStopped = true
+    this.checkErrors += checkError
+    Logging.LOGGER.severe(checkError.message)
+
+    if (this.settingsManager.settings.errorReporting == Settings.ErrorReporting.Message) {
+      this.showErrorMessage(checkError.message)
     }
+  }
 
-    Logging.LOGGER.severe(message)
-    this.showErrorMessage(message)
+  // The error for a text rejected as too long: the message names its lines, and
+  // the position is the start of the text.
+  private fun createTooLongError(
+    rejectionMessage: String,
+    annotatedTextFragment: AnnotatedTextFragment,
+    rangeStartPos: Int?,
+  ): CheckError {
+    val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
+    val fromPos: Int = codeFragment.fromPos + (rangeStartPos ?: 0)
+    val toPos: Int = fromPos + codeFragment.code.trimEnd().length
+    val fromPosition: Position = annotatedTextFragment.document.convertPosition(fromPos)
+    val fromLine: Int = fromPosition.line + 1
+    val toLine: Int = annotatedTextFragment.document.convertPosition(toPos).line + 1
+    val message: String =
+      if (fromLine == toLine) {
+        I18n.format("languageToolHttpServerRejectedCheckAtLine", rejectionMessage, fromLine)
+      } else {
+        I18n.format(
+          "languageToolHttpServerRejectedCheckAtLines",
+          rejectionMessage,
+          fromLine,
+          toLine,
+        )
+      }
+    return CheckError(message, fromPosition)
   }
 
   // Maps the matches of a check with the labels appended back to the fragment:
@@ -584,6 +614,7 @@ class DocumentChecker(
     this.routeFailure =
       if (originalSettings.languageToolHttpServerUri.isNotEmpty()) this.findRouteFailure() else null
     this.isCheckStopped = false
+    this.checkErrors = emptyList()
     val rangeStartPos: Int? = if (range != null) document.convertPosition(range.start) else null
 
     try {
@@ -700,6 +731,10 @@ class DocumentChecker(
       ),
     )
     matches.addAll(shiftMatchesToAbsolute(cached.relativeMatches, codeFragment, null))
+
+    if (cached.rejectionMessage != null) {
+      this.checkErrors += createTooLongError(cached.rejectionMessage, paragraph, null)
+    }
   }
 
   // Exclusive end index of the maximal run of contiguous cache misses starting at
@@ -758,11 +793,19 @@ class DocumentChecker(
       // A paragraph rejected as too long (413) is cached as one without
       // mistakes: it would be rejected again on every check, and the user would
       // get the message again after every change.
-      val isTooLong: Boolean =
-        (result as? FragmentCheck.Rejected)?.statusCode ==
-          LanguageToolHttpServerRejectedException.STATUS_CODE_TOO_LONG
-      if ((result is FragmentCheck.Checked) || isTooLong) {
-        cacheParagraph(document.uri, paragraph, result.matches, this.lastRequestBackend)
+      val tooLongMessage: String? =
+        (result as? FragmentCheck.Rejected)
+          ?.takeIf {
+            it.statusCode == LanguageToolHttpServerRejectedException.STATUS_CODE_TOO_LONG
+          }?.message
+      if ((result is FragmentCheck.Checked) || (tooLongMessage != null)) {
+        cacheParagraph(
+          document.uri,
+          paragraph,
+          result.matches,
+          this.lastRequestBackend,
+          tooLongMessage,
+        )
       }
       annotatedTextFragments.add(paragraph)
       matches.addAll(shiftMatchesToAbsolute(result.matches, paragraph.codeFragment, null))
@@ -843,6 +886,7 @@ class DocumentChecker(
     paragraph: AnnotatedTextFragment,
     relativeMatches: List<LanguageToolRuleMatch>,
     backend: Backend,
+    rejectionMessage: String? = null,
   ) {
     if (!paragraph.codeFragment.settings.paragraphCacheEnabled || (backend == Backend.None)) return
     this.fragmentCache.put(
@@ -851,6 +895,7 @@ class DocumentChecker(
         paragraph.annotatedText,
         relativeMatches,
         paragraph.codeFragment.languageShortCode,
+        rejectionMessage,
       ),
     )
   }
@@ -957,6 +1002,7 @@ class DocumentChecker(
     // The HTTP server rejected the request, see reportRejection.
     class Rejected(
       val statusCode: Int,
+      val message: String,
     ) : FragmentCheck
 
     // Not sent, as an earlier request of the check was rejected.
