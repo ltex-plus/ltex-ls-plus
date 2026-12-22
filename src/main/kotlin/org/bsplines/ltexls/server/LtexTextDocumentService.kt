@@ -20,6 +20,7 @@ import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -169,27 +170,40 @@ class LtexTextDocumentService(
     }
   }
 
-  // Publishes an empty list of diagnostics for the document, as publishing
-  // nothing leaves a client that waits for diagnostics, such as ltex-cli-plus,
-  // waiting forever. Then shows an error message that names the failure and asks for a
-  // report. The document is checked again after every change, so a document
-  // whose check keeps failing would show the message on every keystroke: it is
-  // shown again only after a check of the document has succeeded in between.
+  // Shows an error message that names the failure and asks for a report, or
+  // publishes it as an error diagnostic (ltex.errorReporting). The document is
+  // checked again after every change, so a document whose check keeps failing
+  // would show the message on every keystroke: it is shown again only after a
+  // check of the document has succeeded in between. A diagnostic is published
+  // every time, as each list of diagnostics replaces the one before.
+  //
+  // With a message, publishes an empty list of diagnostics, as publishing nothing
+  // leaves a client that waits for diagnostics, such as ltex-cli-plus, waiting
+  // forever. The message is sent first: ltex-cli-plus stops the server once it
+  // has the diagnostics of the last file.
   private fun reportCheckFailure(
     document: LtexTextDocumentItem,
     throwable: Throwable,
   ) {
     val languageClient: LanguageClient = this.languageServer.languageClient ?: return
-    languageClient.publishDiagnostics(PublishDiagnosticsParams(document.uri, emptyList()))
+    val message: String =
+      I18n.format("couldNotCheckDocumentPleaseReport", document.uri, throwable.toString())
+    val diagnostics: List<Diagnostic> =
+      when (this.languageServer.settingsManager.settings.errorReporting) {
+        Settings.ErrorReporting.Message -> {
+          if (this.urisWithReportedCheckFailure.add(document.uri)) {
+            languageClient.showMessage(MessageParams(MessageType.Error, message))
+          }
 
-    if (this.urisWithReportedCheckFailure.add(document.uri)) {
-      languageClient.showMessage(
-        MessageParams(
-          MessageType.Error,
-          I18n.format("couldNotCheckDocumentPleaseReport", document.uri, throwable.toString()),
-        ),
-      )
-    }
+          emptyList()
+        }
+
+        Settings.ErrorReporting.Diagnostic -> {
+          listOf(CheckError(message).toDiagnostic())
+        }
+      }
+
+    languageClient.publishDiagnostics(PublishDiagnosticsParams(document.uri, diagnostics))
   }
 
   @Suppress("TooGenericExceptionCaught")
@@ -228,9 +242,9 @@ class LtexTextDocumentService(
         Logging.LOGGER.warning(I18n.format(e))
         emptyList()
       } catch (e: Throwable) {
-        // A check that fails is reported as an error diagnostic (see
-        // checkAndPublishDiagnostics), and the code actions for that diagnostic
-        // run the check again. An error response would stop a client that asks
+        // A check that fails can be reported as an error diagnostic (see
+        // reportCheckFailure), and the code actions for that diagnostic run the
+        // check again. An error response would stop a client that asks
         // for the code actions of each diagnostic before it shows it, such as
         // ltex-cli-plus, so the failure is logged and answered with none.
         Tools.rethrowCancellationException(e)

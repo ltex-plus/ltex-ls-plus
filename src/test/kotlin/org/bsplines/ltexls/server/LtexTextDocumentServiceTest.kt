@@ -10,11 +10,14 @@ package org.bsplines.ltexls.server
 
 import org.bsplines.ltexls.client.LtexLanguageClient
 import org.bsplines.ltexls.client.MockLtexLanguageClient
+import org.bsplines.ltexls.settings.Settings
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.ConfigurationParams
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -115,6 +118,61 @@ class LtexTextDocumentServiceTest {
     server.ltexTextDocumentService.didOpen(DidOpenTextDocumentParams(document))
     server.singleThreadExecutorService.submit(Runnable {}).get()
     assertEquals(2, client.showMessageParamsList.size)
+  }
+
+  // The message comes before the diagnostics: ltex-cli-plus stops the server once
+  // it has the diagnostics of the last file.
+  @Test
+  fun testCheckThatFailsShowsErrorBeforeDiagnostics() {
+    val server = LtexLanguageServer()
+    val client = MockLtexLanguageClient()
+    val calls = ArrayList<String>()
+    server.connect(
+      object : LtexLanguageClient by clientWhoseConfigurationThrows(client, StackOverflowError()) {
+        override fun showMessage(params: MessageParams) {
+          calls.add("showMessage")
+        }
+
+        override fun publishDiagnostics(params: PublishDiagnosticsParams) {
+          calls.add("publishDiagnostics")
+        }
+      },
+    )
+    val document = TextDocumentItem("untitled:test.md", "markdown", 1, "This is a test.\n")
+
+    server.ltexTextDocumentService.didOpen(DidOpenTextDocumentParams(document))
+    server.singleThreadExecutorService.submit(Runnable {}).get()
+    assertEquals(listOf("showMessage", "publishDiagnostics"), calls)
+  }
+
+  // With ltex.errorReporting set to "diagnostic", every failing check publishes
+  // the error at the start of the document, and no message is shown.
+  @Test
+  fun testCheckThatFailsPublishesErrorDiagnostic() {
+    val server = LtexLanguageServer()
+    val client = MockLtexLanguageClient()
+    server.connect(clientWhoseConfigurationThrows(client, StackOverflowError()))
+    server.settingsManager.settings =
+      Settings(_errorReporting = Settings.ErrorReporting.Diagnostic)
+    val document = TextDocumentItem("untitled:test.md", "markdown", 1, "This is a test.\n")
+
+    server.ltexTextDocumentService.didOpen(DidOpenTextDocumentParams(document))
+    server.ltexTextDocumentService.didChange(
+      DidChangeTextDocumentParams(
+        VersionedTextDocumentIdentifier(document.uri, 2),
+        listOf(TextDocumentContentChangeEvent("This is another test.\n")),
+      ),
+    )
+    server.singleThreadExecutorService.submit(Runnable {}).get()
+
+    assertEquals(2, client.publishDiagnosticsParamsList.size)
+    for (params: PublishDiagnosticsParams in client.publishDiagnosticsParamsList) {
+      val diagnostic: Diagnostic = params.diagnostics.single()
+      assertEquals(Range(Position(0, 0), Position(0, 0)), diagnostic.range)
+      assertEquals(DiagnosticSeverity.Error, diagnostic.severity)
+      assertTrue(diagnostic.message.left.contains("java.lang.StackOverflowError"))
+    }
+    assertEquals(emptyList(), client.showMessageParamsList)
   }
 
   // A newer check cancels this one with a CancellationException, which still
