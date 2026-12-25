@@ -34,7 +34,26 @@ class LatexCommandSignatureMatcher(
       )
     }
 
-    commandRegex = Regex(commandPatternStringBuilder.toString())
+    // Java's regex engine backtracks: it tries the alternatives of a pattern one
+    // by one, and there are hundreds for babel. The lookahead skips them at every
+    // character with which no command can start. An engine based on finite
+    // automata, such as RE2 or Rust's regex crate, matches all alternatives at
+    // once and would not need it. Switching to such an engine may be worthwhile
+    // if this search shows up in profiles again.
+    val pattern: String = commandPatternStringBuilder.toString()
+    val firstChars: Set<Char>? =
+      if (escapeCommandPrefixes && commandSignatures.all { it.prefix.isNotEmpty() }) {
+        commandSignatures.mapTo(LinkedHashSet()) { it.prefix.first() }
+      } else {
+        null
+      }
+    commandRegex =
+      if (firstChars.isNullOrEmpty()) {
+        Regex(pattern)
+      } else {
+        val lookahead: String = firstChars.joinToString("|") { Regex.escape(it.toString()) }
+        Regex("(?=$lookahead)(?:$pattern)")
+      }
   }
 
   fun startMatching(

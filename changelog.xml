@@ -14,6 +14,9 @@
   </properties>
   <body>
     <release version="19.0.1" date="upcoming">
+      <action type="fix" due-to="Randolf Scholz (@randolf-scholz)">
+        Reduce the CPU usage of checking LaTeX documents, most of all while typing. The search for babel commands and environments compared every character of the document with each of the hundreds of commands it looks for, several times per check. It now does so only at characters with which a command can start. The diagnostics do not change.
+      </action>
       <action type="fix" due-to="Andrea Alberti (@alberti42)">
         Fix results of `ltex.languageToolHttpServerOfflineFallback` that stayed in the paragraph cache after the HTTP server could be reached again. Matches checked offline were dropped from the cache only when the server first answered a request. A check in which no paragraph had changed, such as a check of the whole document asked for by the user, sent no request, so the matches of the bundled LanguageTool stayed until a paragraph was edited. With an edit, only the edited paragraph was sent to the server in that check, and the others followed in the next one. A paragraph checked by the bundled LanguageTool is now cached under the key it would have with the bundled LanguageTool as the configured backend, without a server address. Once the server can be reached, the next check sends every paragraph checked offline, with or without an edit, and the paragraphs the server checked before the connection was lost are reused without a new request. When the server cannot be reached and the fallback is off, the paragraphs, which nothing checked, are no longer cached with no matches.
       </action>
