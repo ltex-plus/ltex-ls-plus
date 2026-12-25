@@ -42,11 +42,36 @@ import java.time.Duration
 // name that cannot be resolved and for a refused connection), or, with
 // ltex.languageToolHttpServerOfflineFallback on, the check was not answered
 // within ltex.languageToolHttpServerTimeoutSeconds. Any HTTP response, whatever
-// its status, means the server was reached. DocumentChecker logs the failure
+// its status, means the server was reached. DocumentChecker tells the user
 // or, with the offline fallback on, checks with the bundled LanguageTool.
 class LanguageToolHttpServerUnreachableException(
   val reason: IOException,
 ) : RuntimeException(reason)
+
+// Thrown when the text was not checked, as the server gave no answer and the
+// offline fallback is off or does not apply: the server could not be reached, did
+// not answer within ltex.languageToolHttpServerTimeoutSeconds, or the connection
+// broke during the check. The message is meant for the user.
+class LanguageToolHttpServerUnansweredException(
+  message: String,
+  val reason: IOException,
+) : RuntimeException(message, reason)
+
+// Thrown when the server answered the check with a status other than 200, for
+// example 403 for a wrong LanguageTool Premium username or API key, 413 for a
+// text that is too long, or 429 when too many checks were sent. The message
+// names the server, the status and the reason the server gave, and is meant
+// for the user. The offline fallback does not apply: the server was reached.
+class LanguageToolHttpServerRejectedException(
+  val statusCode: Int,
+  message: String,
+) : RuntimeException(message) {
+  companion object {
+    // The status for a request that is too long. Only that request is affected:
+    // the others of a check can still be accepted.
+    const val STATUS_CODE_TOO_LONG = 413
+  }
+}
 
 @Suppress("TooManyFunctions")
 class LanguageToolHttpInterface(
@@ -98,8 +123,16 @@ class LanguageToolHttpInterface(
     val statusCode: Int = httpResponse.statusCode()
 
     if (statusCode != STATUS_CODE_SUCCESS) {
-      Logging.LOGGER.severe(I18n.format("languageToolFailedWithStatusCode", statusCode))
-      return emptyList()
+      val server: String = this.uri?.authority ?: ""
+      val reason: String = rejectionReason(httpResponse.body())
+      throw LanguageToolHttpServerRejectedException(
+        statusCode,
+        if (reason.isEmpty()) {
+          I18n.format("languageToolHttpServerRejectedCheckWithoutReason", server, statusCode)
+        } else {
+          I18n.format("languageToolHttpServerRejectedCheck", server, statusCode, reason)
+        },
+      )
     }
 
     val responseBody: String = httpResponse.body()
@@ -143,11 +176,13 @@ class LanguageToolHttpInterface(
     return result
   }
 
-  // Sends the check and returns the response, or logs the failure and returns
-  // null. Throws LanguageToolHttpServerUnreachableException when the laptop
-  // has no route to the server or a new connection fails, and, with the
-  // offline fallback on, when no answer came within
-  // ltex.languageToolHttpServerTimeoutSeconds.
+  // Sends the check and returns the response, or null when interrupted. Throws
+  // LanguageToolHttpServerUnreachableException when a new connection fails, and,
+  // with the offline fallback on, when no answer came within
+  // ltex.languageToolHttpServerTimeoutSeconds. Throws
+  // LanguageToolHttpServerUnansweredException when no answer came in time with the
+  // fallback off, and when the connection broke.
+  @Suppress("ThrowsCount")
   private fun sendCheck(
     requestBody: String,
     settings: Settings,
@@ -171,20 +206,22 @@ class LanguageToolHttpInterface(
       this.httpClient.shutdownNow()
       this.httpClient = HttpClient.newHttpClient()
 
-      if (settings.languageToolHttpServerOfflineFallback) {
-        throw LanguageToolHttpServerUnreachableException(e)
+      throw if (settings.languageToolHttpServerOfflineFallback) {
+        LanguageToolHttpServerUnreachableException(e)
+      } else {
+        LanguageToolHttpServerUnansweredException(
+          I18n.format("languageToolHttpServerDidNotAnswer", this.uri?.authority, timeoutSeconds),
+          e,
+        )
       }
-
-      Logging.LOGGER.severe(
-        I18n.format("languageToolHttpServerDidNotAnswer", e, timeoutSeconds),
-      )
-      null
     } catch (e: InterruptedException) {
       Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e))
       null
     } catch (e: IOException) {
-      Logging.LOGGER.severe(I18n.format("couldNotSendHttpRequestToLanguageTool", e))
-      null
+      throw LanguageToolHttpServerUnansweredException(
+        I18n.format("languageToolHttpServerConnectionFailed", this.uri?.authority, e.toString()),
+        e,
+      )
     }
   }
 
@@ -311,6 +348,30 @@ class LanguageToolHttpInterface(
     private const val STATUS_CODE_SUCCESS = 200
     private const val HTTP_PORT = 80
     private const val HTTPS_PORT = 443
+    private const val MAX_REJECTION_REASON_LENGTH = 300
+
+    // Java exception class names, which LanguageTool's server writes before its
+    // explanation.
+    private val EXCEPTION_CLASS_PREFIX = Regex("""^(?:[\w$]+\.)+[\w$]*(?:Exception|Error):\s*""")
+
+    // The first non-empty line of the response to a rejected check, without the
+    // "Error: " and the exception class that LanguageTool's server puts before
+    // its explanation, and cut to MAX_REJECTION_REASON_LENGTH characters.
+    // "Error: org.languagetool.server.AuthException: No user found for given
+    // username ..." becomes "No user found for given username ...". An HTML
+    // page, which a proxy in front of the server sends for 502, 503 or 504,
+    // gives no reason.
+    internal fun rejectionReason(body: String): String {
+      val firstLine: String = body.lineSequence().firstOrNull { it.isNotBlank() } ?: return ""
+      if (firstLine.trim().startsWith("<")) return ""
+      val reason: String =
+        firstLine.trim().removePrefix("Error: ").replace(EXCEPTION_CLASS_PREFIX, "")
+      return if (reason.length > MAX_REJECTION_REASON_LENGTH) {
+        reason.take(MAX_REJECTION_REASON_LENGTH) + "…"
+      } else {
+        reason
+      }
+    }
 
     // Null if the operating system has a route to the address, otherwise why not.
     private fun routeFailure(

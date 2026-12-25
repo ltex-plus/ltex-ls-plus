@@ -32,7 +32,12 @@ class MockLtexLanguageClient(
     this._publishDiagnosticsParamsList.add(publishDiagnosticsParams)
   }
 
+  private val _showMessageParamsList: MutableList<MessageParams> = ArrayList()
+  val showMessageParamsList: List<MessageParams>
+    get() = _showMessageParamsList
+
   override fun showMessage(messageParams: MessageParams) {
+    this._showMessageParamsList.add(messageParams)
   }
 
   override fun showMessageRequest(

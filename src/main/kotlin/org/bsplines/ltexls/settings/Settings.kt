@@ -58,6 +58,7 @@ data class Settings(
   // where to write, through resolveExternalSettingFile, as the file was read.
   private val _externalSettingFiles: Map<String, Map<String, List<String>>>? = null,
   private val _dollarMath: Map<String, Boolean>? = null,
+  private val _errorReporting: ErrorReporting? = null,
 ) {
   val enabled: Set<String>
     get() = (this._enabled ?: DEFAULT_ENABLED)
@@ -191,6 +192,12 @@ data class Settings(
   val maxRequestSize: Int
     get() = (this._maxRequestSize ?: DEFAULT_MAX_REQUEST_SIZE)
 
+  // How the user is told of an error that left text unchecked: with
+  // window/showMessage, or with an error diagnostic for clients that do not show
+  // such messages. Never both.
+  val errorReporting: ErrorReporting
+    get() = (this._errorReporting ?: ErrorReporting.Message)
+
   /**
    * Returns differences between `this` and `other` that call for
    * ``SettingsManager.reinitializeLanguageToolInterface()``
@@ -295,6 +302,11 @@ data class Settings(
     Edit,
     Save,
     Manual,
+  }
+
+  enum class ErrorReporting {
+    Message,
+    Diagnostic,
   }
 
   @Suppress("TooManyFunctions", "LargeClass")
@@ -529,6 +541,12 @@ data class Settings(
           "checkFrequency",
           CheckFrequency::class.java.enumConstants,
         )
+      val errorReporting: ErrorReporting? =
+        getSettingFromJsonAsEnum(
+          jsonSettings,
+          "errorReporting",
+          ErrorReporting::class.java.enumConstants,
+        )
       val clearDiagnosticsWhenClosingFile: Boolean? =
         getSettingFromJsonAsBoolean(jsonSettings, "clearDiagnosticsWhenClosingFile")
       val paragraphCacheEnabled: Boolean? =
@@ -574,6 +592,7 @@ data class Settings(
         allLabelsDisabledRules,
         externalSettingFiles,
         dollarMath,
+        errorReporting,
       )
     }
 
