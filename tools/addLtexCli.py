@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-lspCliVersion = "3.0.1"
+lspCliVersion = "3.1.0"
 
 
 

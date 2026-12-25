@@ -47,6 +47,9 @@
       <action type="fix" issue="ltex-plus/ltex-ls-plus#229" due-to="Parker Wahle (@regulad)">
         Fix rules in `ltex.disabledRules` hiding the matches of other rules. The matches of a disabled rule were discarded only after LanguageTool had checked the text, so the rule still ran. Of two overlapping matches, LanguageTool keeps only one, and it could keep the disabled rule's match, which was then discarded too, so neither was reported. For example, with picky rules on and `MORFOLOGIK_RULE_EN_US` disabled, a sentence of more than 40 words with an unknown word in it got no `TOO_LONG_SENTENCE` diagnostic. Disabled rules, including those disabled by a `rules-=` magic comment, are now disabled in LanguageTool itself, both the bundled one and an HTTP server, as `ltex.enabledRules` already was. Only with `ltex.language` set to `auto` and an HTTP server, where the language is known only after the check, are the matches of the rules disabled for that language still discarded afterwards. Where two rules report the same text, disabling the one LanguageTool kept used to hide both, and now hides only that one: `CONSECUTIVE_SPACES` and `WHITESPACE_RULE` both report repeated spaces, so to stop seeing them, `WHITESPACE_RULE` now has to be disabled as well. As with `ltex.enabledRules`, LanguageTool is now reinitialized when the disabled rules change, including at a magic comment. This was reported against LTeX as valentjn/ltex-ls#199.
       </action>
+      <action type="update">
+        Update to lsp-cli-plus 3.1.0. See [lsp-cli-plus release notes](https://github.com/ltex-plus/lsp-cli-plus/releases/tag/3.1.0).
+      </action>
     </release>
     <release version="19.0.0" date="2026-11-23">
       <action type="fix" due-to="Andrea Alberti (@alberti42)">
