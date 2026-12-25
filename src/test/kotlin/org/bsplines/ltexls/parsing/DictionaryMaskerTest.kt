@@ -358,4 +358,14 @@ class DictionaryMaskerTest {
       plainTextWithDictionary("I have an iPhone here.\n", setOf("iPhone")),
     )
   }
+
+  @Test
+  fun shorterEntryMatchesWhereLongerOneDoesNot() {
+    // Both entries start at the same position. The longer one wins where it
+    // matches; where it does not, the shorter one is still found.
+    val masker = DictionaryMasker(setOf("Green Team", "Green Team Test"))
+    assertEquals(listOf(0 until 15), masker.findMatches("Green Team Test"))
+    assertEquals(listOf(0 until 10), masker.findMatches("Green Team Tests"))
+    assertEquals(listOf(0 until 10), masker.findMatches("Green Team"))
+  }
 }

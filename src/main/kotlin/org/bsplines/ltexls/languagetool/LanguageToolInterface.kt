@@ -36,6 +36,9 @@ abstract class LanguageToolInterface {
   // single-word entry collapsing is the identity, so the same matcher covers it.
   var allDictionaries: Map<String, Set<String>> = emptyMap()
     set(value) {
+      // SettingsManager assigns this several times per check, nearly always with the
+      // same entries. Comparing them is much cheaper than rebuilding the matchers.
+      if (field == value) return
       field = value
       this.collapsedEntryMatchers =
         value.mapValues { (_, entries: Set<String>) ->

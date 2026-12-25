@@ -12,6 +12,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import org.bsplines.ltexls.parsing.FragmentCache
 import org.bsplines.ltexls.tools.FileIo
 import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
@@ -58,6 +59,11 @@ data class Settings(
   private val _externalSettingFiles: Map<String, Map<String, List<String>>>? = null,
   private val _dollarMath: Map<String, Boolean>? = null,
 ) {
+  // The settings part of the keys of the fragment cache. Computing it sorts and
+  // hashes the whole dictionary, so it is done once per instance and not once per
+  // paragraph. It is not a constructor property, so copy() computes it anew.
+  val cacheFingerprint: String by lazy { FragmentCache.computeSettingsFingerprint(this) }
+
   val enabled: Set<String>
     get() = (this._enabled ?: DEFAULT_ENABLED)
   val languageShortCode: String
