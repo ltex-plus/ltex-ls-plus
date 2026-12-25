@@ -11,12 +11,29 @@ package org.bsplines.ltexls.parsing
 class DummyGenerator private constructor(
   val plural: Boolean = false,
   val vowel: Boolean = false,
+  val citation: Boolean = false,
 ) {
+  // How many numbers one placeholder takes from the counter: a plural citation
+  // shows two.
+  val numbersUsed: Int = if (citation && plural) 2 else 1
+
   fun generate(
     language: String,
     number: Int,
     vowel: Boolean = false,
     languageToolPremium: Boolean = false,
+  ): String =
+    when {
+      this.citation && this.plural -> "[$number, ${number + 1}]"
+      this.citation -> "[$number]"
+      else -> generateWord(language, number, vowel, languageToolPremium)
+    }
+
+  private fun generateWord(
+    language: String,
+    number: Int,
+    vowel: Boolean,
+    languageToolPremium: Boolean,
   ): String {
     val lang = language.lowercase()
     val word: String? =
@@ -71,6 +88,16 @@ class DummyGenerator private constructor(
     // LanguageTool checks instead, DocumentChecker converts the text without it.
     const val PREMIUM_GERMAN_DUMMY_WORD = "KiloTango"
 
+    // A citation is sent as a number in brackets, `[0]`, or `[0, 1]` for
+    // several, in every language. After a word, LanguageTool Premium read a
+    // `Dummy<n>` (or `KiloTango<n>`) citation as part of the sentence: as an
+    // object (`designed Dummy1` -> `designed as Dummy1`), as a name addressed
+    // directly, or as a word out of place. Sending nothing breaks the sentences
+    // where the citation is a noun (`described in.`, `in Ref..`). The bracket
+    // form caused no report in English, German or French, on Premium or on the
+    // free API. Premium checks agreement with it: `[0] show` is reported,
+    // `[0, 1] show` is not.
+
     private const val DUMMY_WORD = "Dummy"
     private const val VOWEL_DUMMY_WORD = "Ina"
 
@@ -90,15 +117,17 @@ class DummyGenerator private constructor(
         "nl" to "Dummy's+",
       )
 
-    // Matches every placeholder that carries a number, in all languages. It is
-    // built from the words above, so that it knows every word that generate()
-    // can return.
+    // Matches every placeholder that carries a number, in all languages, and a
+    // citation, `[0]` or `[0, 1]`. It is built from the words above, so that it
+    // knows every word that generate() can return.
     val NUMBERED_DUMMY_REGEX_STRING: String =
       (
         listOf(DUMMY_WORD, VOWEL_DUMMY_WORD, PREMIUM_GERMAN_DUMMY_WORD) +
           SINGULAR_WORDS.values +
           PLURAL_WORDS.values
-      ).joinToString("|", "(?:", ")[0-9]+") { escapeForRegex(it) }
+      ).joinToString("|", "(?:(?:", ")[0-9]+|\\[[0-9]+(?:, [0-9]+)?\\])") {
+        escapeForRegex(it)
+      }
     val NUMBERED_DUMMY_REGEX = Regex(NUMBERED_DUMMY_REGEX_STRING)
 
     // Regex.escape() would quote the word as `\Q...\E`. The string above ends up
@@ -110,12 +139,17 @@ class DummyGenerator private constructor(
     private val INSTANCE_PLURAL = DummyGenerator(plural = true)
     private val INSTANCE_VOWEL = DummyGenerator(vowel = true)
     private val INSTANCE_PLURAL_VOWEL = DummyGenerator(plural = true, vowel = true)
+    private val INSTANCE_CITATION = DummyGenerator(citation = true)
+    private val INSTANCE_PLURAL_CITATION = DummyGenerator(plural = true, citation = true)
 
     fun getInstance(
       plural: Boolean = false,
       vowel: Boolean = false,
+      citation: Boolean = false,
     ): DummyGenerator =
       when {
+        citation && plural -> INSTANCE_PLURAL_CITATION
+        citation -> INSTANCE_CITATION
         plural && !vowel -> INSTANCE_PLURAL
         !plural && vowel -> INSTANCE_VOWEL
         plural && vowel -> INSTANCE_PLURAL_VOWEL

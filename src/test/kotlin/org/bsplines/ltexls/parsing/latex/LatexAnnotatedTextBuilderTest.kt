@@ -156,31 +156,49 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       \textcites(a)(b)[c][]{test1}[][d]{test2}[e][f]{test3} proves another error.
 
       """.trimIndent(),
-      "This is a test: Dummy0, Dummy1, Dummy2. " +
+      "This is a test: [0], [1], [2]. " +
         "Dummies shows that this should be plural. " +
         "Dummies proves another error. ",
     )
     assertPlainText(
       "\\cites{test}",
+      "[0, 1]",
+    )
+    assertPlainText(
+      "Designed~\\cites{a}{b} and~\\cite{c}, see Ref.~\\autocite{d} by \\citeauthor{e}.\n",
+      "Designed\u00a0[0, 1] and\u00a0[2], see Ref.\u00a0[3] by Dummy4. ",
+    )
+    assertPlainText(
+      "Entworfen~\\cite{a}, aber nicht getestet.\n",
+      "Entworfen\u00a0[0], aber nicht getestet. ",
+      Settings(
+        _languageShortCode = "de-DE",
+        _languageToolHttpServerUri = "https://api.languagetoolplus.com",
+        _languageToolOrgUsername = "user",
+        _languageToolOrgApiKey = "key",
+      ),
+    )
+    assertPlainText(
+      "\\textcites{test}",
       "Dummies",
     )
     assertPlainText(
-      "\\cites{test}",
+      "\\textcites{test}",
       "Dummys",
       Settings(_languageShortCode = "de-DE"),
     )
     assertPlainText(
-      "\\cites{test}",
+      "\\textcites{test}",
       "Dumma-0",
       Settings(_languageShortCode = "sv"),
     )
     assertPlainText(
-      "\\cites{test}",
+      "\\textcites{test}",
       "Maniquíes-0",
       Settings(_languageShortCode = "es-AR"),
     )
     assertPlainText(
-      "\\cites{test}",
+      "\\textcites{test}",
       "Dummy's+0",
       Settings(_languageShortCode = "nl"),
     )

@@ -10,6 +10,7 @@ package org.bsplines.ltexls.server
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.settings.Settings
@@ -54,6 +55,44 @@ class CodeActionProviderTest {
     } finally {
       externalFile.delete()
     }
+  }
+
+  // A hidden false positive stores its sentence as a pattern in which every
+  // placeholder matches any placeholder, so that it still applies after an
+  // earlier citation or formula is added and the numbers shift.
+  @Test
+  fun testHiddenFalsePositivePatternMatchesAnyCitationNumber() {
+    val document: LtexTextDocumentItem =
+      DocumentCheckerTest.createDocument(
+        "latex",
+        "This is an unknownword~\\cite{a} and~\\cites{b}{c}.\n",
+      )
+    val settingsManager = SettingsManager()
+    val checkingResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      DocumentChecker(settingsManager).check(document)
+    val params =
+      CodeActionParams(
+        TextDocumentIdentifier(document.uri),
+        Range(Position(0, 0), Position(100, 0)),
+        CodeActionContext(emptyList()),
+      )
+
+    val arguments: JsonObject =
+      CodeActionProvider(settingsManager)
+        .generate(params, document, checkingResult)
+        .mapNotNull { it.right?.command }
+        .single { it.command == "_ltex.hideFalsePositives" }
+        .arguments
+        .single() as JsonObject
+    val falsePositive: JsonObject =
+      JsonParser
+        .parseString(
+          arguments.getAsJsonObject("falsePositives").getAsJsonArray("en-US")[0].asString,
+        ).asJsonObject
+    val sentencePattern = Regex(falsePositive.get("sentence").asString)
+
+    assertTrue(sentencePattern.matches("This is an unknownword\u00a0[0] and\u00a0[1, 2]."))
+    assertTrue(sentencePattern.matches("This is an unknownword\u00a0[5] and\u00a0[8, 9]."))
   }
 
   // A spelling match on the placeholder of a formula offers no dictionary entry:
