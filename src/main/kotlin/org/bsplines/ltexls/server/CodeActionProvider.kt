@@ -244,7 +244,12 @@ class CodeActionProvider(
         }
       // A placeholder such as `Dummy3` stands for a formula, and its number
       // changes when the text above it changes, so it is no dictionary word.
-      if (word.isEmpty() || DummyGenerator.NUMBERED_DUMMY_REGEX.containsMatchIn(word)) continue
+      if (
+        word.isEmpty() ||
+        annotatedTextFragment.overlapsPlaceholder(match.fromPos - offset, match.toPos - offset)
+      ) {
+        continue
+      }
 
       addToMap(language, word, unknownWordsMap, unknownWordsJsonObject)
       diagnostics.add(createDiagnostic(match, document))

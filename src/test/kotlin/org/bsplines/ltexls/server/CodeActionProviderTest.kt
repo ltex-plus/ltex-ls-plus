@@ -61,37 +61,58 @@ class CodeActionProviderTest {
   @Test
   fun testPlaceholderIsNotOfferedForDictionary() {
     val code = "We use \$x\$ here.\n"
-    val document: LtexTextDocumentItem = DocumentCheckerTest.createDocument("latex", code)
-    val settingsManager = SettingsManager()
-    val fragments: List<AnnotatedTextFragment> =
-      DocumentChecker(settingsManager).check(document).second
+    val fragments: List<AnnotatedTextFragment> = checkLatex(code)
     assertEquals("We use Ina0 here. ", fragments[0].annotatedText.plainText)
 
-    fun offersDictionary(word: String): Boolean {
-      val match: LanguageToolRuleMatch =
-        LanguageToolRuleMatch.fromLanguageTool(
-          "MORFOLOGIK_RULE_EN_US",
-          null,
-          code.indexOf(word),
-          code.indexOf(word) + word.length,
-          "Possible spelling mistake found.",
-          emptyList(),
-          RuleMatch.Type.Hint,
-          fragments[0],
-        )
-      val params =
-        CodeActionParams(
-          TextDocumentIdentifier(document.uri),
-          Range(Position(0, 0), Position(100, 0)),
-          CodeActionContext(emptyList()),
-        )
-      return CodeActionProvider(settingsManager)
-        .generate(params, document, Pair(listOf(match), fragments))
-        .any { it.right?.command?.command == "_ltex.addToDictionary" }
-    }
+    assertFalse(offersDictionary(code, fragments, "\$x\$"))
+    assertTrue(offersDictionary(code, fragments, "here"))
+  }
 
-    assertFalse(offersDictionary("\$x\$"))
-    assertTrue(offersDictionary("here"))
+  // A word in the text inside a formula can be added to the dictionary, although
+  // its position lies inside the formula's placeholder. So can a word in prose
+  // that looks like a placeholder.
+  @Test
+  fun testWordInFormulaIsOfferedForDictionary() {
+    val code = "The speed \$v_\\text{maxximum}\$ is high, says Ina2.\n"
+    val fragments: List<AnnotatedTextFragment> = checkLatex(code)
+    assertEquals(1, fragments[0].labels.size)
+
+    assertTrue(offersDictionary(code, fragments, "maxximum"))
+    assertTrue(offersDictionary(code, fragments, "Ina2"))
+    assertFalse(offersDictionary(code, fragments, "\$v_\\text{maxximum}\$"))
+  }
+
+  private fun checkLatex(code: String): List<AnnotatedTextFragment> =
+    DocumentChecker(SettingsManager())
+      .check(DocumentCheckerTest.createDocument("latex", code))
+      .second
+
+  private fun offersDictionary(
+    code: String,
+    fragments: List<AnnotatedTextFragment>,
+    word: String,
+  ): Boolean {
+    val document: LtexTextDocumentItem = fragments[0].document
+    val match: LanguageToolRuleMatch =
+      LanguageToolRuleMatch.fromLanguageTool(
+        "MORFOLOGIK_RULE_EN_US",
+        null,
+        code.indexOf(word),
+        code.indexOf(word) + word.length,
+        "Possible spelling mistake found.",
+        emptyList(),
+        RuleMatch.Type.Hint,
+        fragments[0],
+      )
+    val params =
+      CodeActionParams(
+        TextDocumentIdentifier(document.uri),
+        Range(Position(0, 0), Position(100, 0)),
+        CodeActionContext(emptyList()),
+      )
+    return CodeActionProvider(SettingsManager())
+      .generate(params, document, Pair(listOf(match), fragments))
+      .any { it.right?.command?.command == "_ltex.addToDictionary" }
   }
 
   companion object {
