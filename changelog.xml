@@ -15,6 +15,9 @@
   <body>
     <release version="19.0.1" date="upcoming">
       <action type="fix" due-to="Randolf Scholz (@randolf-scholz)">
+        Reduce the CPU usage of checks with a large `ltex.dictionary`. Every check sorted and hashed the whole dictionary once for each paragraph, and compared the text with the dictionary entries one by one. The dictionary is now hashed once per check in most cases, and entries are found by lookup. The diagnostics do not change.
+      </action>
+      <action type="fix" due-to="Randolf Scholz (@randolf-scholz)">
         Reduce the CPU usage of checking LaTeX documents, most of all while typing. The search for babel commands and environments compared every character of the document with each of the hundreds of commands it looks for, several times per check. It now does so only at characters with which a command can start. The diagnostics do not change.
       </action>
       <action type="fix" due-to="Andrea Alberti (@alberti42)">

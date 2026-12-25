@@ -68,10 +68,9 @@ class DictionaryMasker(
 
   // Each entry, space-normalized, plus its generated case variants
   // (sentence-initial titlecase for lowercase-initial entries, all-uppercase),
-  // matched literally. Longest first so the longest matching entry wins on
-  // overlap; blank entries dropped (a space-only entry would otherwise try to
+  // matched literally. Blank entries dropped (a space-only entry would otherwise try to
   // mask runs of space).
-  private val entries: List<String> =
+  private val entries: Set<String> =
     buildSet {
       for (rawEntry: String in dictionary) {
         val entry: String = normalizeSpaceSeparators(rawEntry)
@@ -80,7 +79,13 @@ class DictionaryMasker(
         if (entry.first().isLowerCase()) add(entry.replaceFirstChar { it.titlecaseChar() })
         add(entry.uppercase())
       }
-    }.sortedByDescending { it.length }
+    }
+
+  // The distinct lengths of the entries, longest first, so that the longest
+  // matching entry wins on overlap. Looking up one substring per length in the
+  // set avoids comparing the text with every entry at every position.
+  private val entryLengths: IntArray =
+    entries.mapTo(HashSet()) { it.length }.sortedDescending().toIntArray()
 
   val isEmpty: Boolean = entries.isEmpty()
 
@@ -152,30 +157,28 @@ class DictionaryMasker(
   }
 
   // Exclusive end offset of the longest entry matching [text] at [start] on
-  // whole-token boundaries, or -1 if none matches there. `entries` is sorted
+  // whole-token boundaries, or -1 if none matches there. `entryLengths` is sorted
   // longest-first, so the first match found is the longest one.
   private fun matchAt(
     text: String,
     start: Int,
   ): Int {
     if ((start > 0) && text[start - 1].isLetterOrDigit()) return -1
-    val entry: String? = entries.firstOrNull { entryMatchesAt(text, start, it) }
-    return if (entry != null) (start + entry.length) else -1
+
+    val length: Int? = entryLengths.firstOrNull { isEntryAt(text, start, start + it) }
+    return if (length != null) (start + length) else -1
   }
 
-  // Does [entry] occur literally at [start] in [text] with a trailing token
-  // boundary? (The leading boundary is already guaranteed by the caller.)
-  private fun entryMatchesAt(
+  // Is the text from [start] to [end] an entry, with a trailing token boundary?
+  // (The leading boundary is already guaranteed by the caller.)
+  private fun isEntryAt(
     text: String,
     start: Int,
-    entry: String,
+    end: Int,
   ): Boolean {
-    val end: Int = start + entry.length
     if (end > text.length) return false
-    val matchesLiterally: Boolean =
-      text.regionMatches(start, entry, 0, entry.length, ignoreCase = false)
-    val trailingBoundaryOk: Boolean = (end >= text.length) || !text[end].isLetterOrDigit()
-    return matchesLiterally && trailingBoundaryOk
+    val trailingBoundaryOk: Boolean = (end == text.length) || !text[end].isLetterOrDigit()
+    return trailingBoundaryOk && entries.contains(text.substring(start, end))
   }
 
   // Rebuilds a part list with the given plain-text match ranges replaced by

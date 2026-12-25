@@ -153,4 +153,23 @@ class FragmentCacheTest {
       FragmentCache.makeKey("uri", CodeFragment("plaintext", "x", 0, s2)),
     )
   }
+
+  @Test
+  fun testKeyOfCopiedSettingsReflectsChangedDictionary() {
+    // The settings part of the key is kept per Settings instance; a copy must not
+    // take it over from the original.
+    val settings = Settings(_allDictionaries = mapOf(Pair("en-US", setOf("foo"))))
+    val codeFragment = CodeFragment("latex", "code", 0, settings)
+    val key: FragmentCacheKey = FragmentCache.makeKey("uri", codeFragment)
+
+    val changedSettings: Settings =
+      settings.copy(_allDictionaries = mapOf(Pair("en-US", setOf("foo", "bar"))))
+    val changedFragment: CodeFragment = codeFragment.copy(settings = changedSettings)
+    assertNotEquals(key, FragmentCache.makeKey("uri", changedFragment))
+
+    val equalSettings: Settings =
+      settings.copy(_allDictionaries = mapOf(Pair("en-US", setOf("foo"))))
+    val equalFragment: CodeFragment = codeFragment.copy(settings = equalSettings)
+    assertEquals(key, FragmentCache.makeKey("uri", equalFragment))
+  }
 }

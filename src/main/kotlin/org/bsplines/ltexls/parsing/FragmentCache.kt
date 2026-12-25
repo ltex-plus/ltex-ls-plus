@@ -123,7 +123,18 @@ class FragmentCache(
       val builder = StringBuilder()
       builder.append(codeFragment.codeLanguageId).append(FIELD_SEPARATOR)
       builder.append(codeFragment.code).append(FIELD_SEPARATOR)
-      appendSettingsFingerprint(builder, codeFragment.settings)
+      builder.append(codeFragment.settings.cacheFingerprint)
+      return sha256(builder)
+    }
+
+    // Its cost grows with the dictionary, so Settings computes it once per instance.
+    fun computeSettingsFingerprint(settings: Settings): String {
+      val builder = StringBuilder()
+      appendSettingsFingerprint(builder, settings)
+      return sha256(builder)
+    }
+
+    private fun sha256(builder: StringBuilder): String {
       val digest: ByteArray =
         MessageDigest.getInstance("SHA-256").digest(builder.toString().toByteArray(Charsets.UTF_8))
       return HexFormat.of().formatHex(digest)
