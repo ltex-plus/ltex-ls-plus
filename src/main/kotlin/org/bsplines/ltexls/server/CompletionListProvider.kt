@@ -8,6 +8,7 @@
 
 package org.bsplines.ltexls.server
 
+import org.bsplines.ltexls.languagetool.detectLanguageShortCodeLocally
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilder
 import org.bsplines.ltexls.parsing.CodeFragment
@@ -18,36 +19,11 @@ import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.CompletionList
 import org.eclipse.lsp4j.Position
-import org.languagetool.DetectedLanguage
-import org.languagetool.language.identifier.SimpleLanguageIdentifier
 import org.languagetool.markup.AnnotatedText
-import java.io.OutputStream
-import java.io.PrintStream
 
 class CompletionListProvider(
   val settingsManager: SettingsManager,
 ) {
-  private var simpleLanguageIdentifier: SimpleLanguageIdentifier
-
-  init {
-    // workaround bugs like https://github.com/languagetool-org/languagetool/issues/3181,
-    // in which LT prints to stdout instead of stderr (this messes up the LSP communication
-    // and results in a deadlock) => temporarily discard output to stdout
-    val stdout: PrintStream = System.out
-    System.setOut(
-      PrintStream(
-        object : OutputStream() {
-          override fun write(b: Int) {
-          }
-        },
-        false,
-        "utf-8",
-      ),
-    )
-    simpleLanguageIdentifier = SimpleLanguageIdentifier()
-    System.setOut(stdout)
-  }
-
   private val fullCompletionListMap: MutableMap<String, List<String>> = HashMap()
 
   fun createCompletionList(
@@ -57,19 +33,19 @@ class CompletionListProvider(
     val codeFragmentPositionPair: Pair<CodeFragment, Int> =
       getCodeFragmentFromPosition(document, position) ?: return CompletionList(emptyList())
 
+    val prefix: String =
+      getPrefixFromPosition(
+        codeFragmentPositionPair.first.code,
+        codeFragmentPositionPair.second,
+      )
+    if (prefix.isEmpty()) return CompletionList(emptyList())
+
     val annotatedTextFragment: AnnotatedTextFragment =
       buildAnnotatedTextFragment(document, codeFragmentPositionPair.first)
 
     val languageShortCode: String =
       getLanguageShortCode(annotatedTextFragment)
         ?: return CompletionList(emptyList())
-
-    val prefix: String =
-      getPrefixFromPosition(
-        annotatedTextFragment.codeFragment.code,
-        codeFragmentPositionPair.second,
-      )
-    if (prefix.isEmpty()) return CompletionList(emptyList())
 
     val fullCompletionList: List<String> = getFullCompletionList(languageShortCode)
     if (fullCompletionList.isEmpty()) return CompletionList(emptyList())
@@ -144,14 +120,8 @@ class CompletionListProvider(
     val settings = annotatedTextFragment.codeFragment.settings
     if (settings.languageShortCode != "auto") return settings.languageShortCode
 
-    val cleanText: String =
-      this.simpleLanguageIdentifier.cleanAndShortenText(
-        annotatedTextFragment.annotatedText.plainText,
-      )
-    val detectedLanguage: DetectedLanguage? =
-      this.simpleLanguageIdentifier.detectLanguage(cleanText, emptyList(), emptyList())
     val detectedCode: String =
-      detectedLanguage?.detectedLanguage?.shortCodeWithCountryAndVariant ?: return null
+      detectLanguageShortCodeLocally(annotatedTextFragment.annotatedText.plainText) ?: return null
     // SimpleLanguageIdentifier only returns bare codes. The bundled completion word-
     // lists are all variant-specific (completionList.en-US.txt, completionList.de-DE.txt,
     // …) so a bare "en" finds nothing. Promote using the user's preferredVariants.
