@@ -15,6 +15,7 @@ import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import org.bsplines.ltexls.tools.TeeInputStream
 import org.bsplines.ltexls.tools.TeeOutputStream
+import org.bsplines.ltexls.tools.UnusedHeap
 import org.bsplines.ltexls.tools.VersionProvider
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.launch.LSPLauncher
@@ -220,6 +221,7 @@ class LtexLanguageServerLauncher : Callable<Int> {
     @JvmStatic
     @Suppress("SpreadOperator")
     fun main(arguments: Array<String>) {
+      UnusedHeap.returnToOperatingSystem()
       AnsiConsole.systemInstall()
       val commandLine =
         CommandLine(LtexLanguageServerLauncher()).setCaseInsensitiveEnumValuesAllowed(true)
