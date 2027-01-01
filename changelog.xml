@@ -14,6 +14,9 @@
   </properties>
   <body>
     <release version="19.0.1" date="upcoming">
+      <action type="fix" issue="ltex-plus/ltex-ls-plus#264" due-to="@akioweh">
+        Reduce the memory usage when `ltex.languageToolHttpServerUri` is set. The server loaded the bundled LanguageTool and a language identifier at startup, before the settings of the client arrived, and never used them when an HTTP server did the checks. The bundled LanguageTool is now loaded by the first check that uses it, and the language identifier by the first check or completion that needs it, with `ltex.language` set to `auto`. In one measurement on macOS with the bundled Java 21, an idle server used 80 MB of memory after startup, down from 928 MB. With the bundled LanguageTool as the backend, the memory usage after the first check does not change, and the time to load it moves from startup to the first check. The diagnostics do not change.
+      </action>
       <action type="fix" due-to="Randolf Scholz (@randolf-scholz)">
         Reduce the CPU usage of checks with a large `ltex.dictionary`. Every check sorted and hashed the whole dictionary once for each paragraph, and compared the text with the dictionary entries one by one. The dictionary is now hashed once per check in most cases, and entries are found by lookup. The diagnostics do not change.
       </action>
