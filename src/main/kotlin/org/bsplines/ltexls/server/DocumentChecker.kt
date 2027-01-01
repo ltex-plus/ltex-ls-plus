@@ -9,6 +9,9 @@
 package org.bsplines.ltexls.server
 
 import org.apache.commons.text.StringEscapeUtils
+import org.bsplines.ltexls.languagetool.LanguageToolChildProcess
+import org.bsplines.ltexls.languagetool.LanguageToolChildProcessException
+import org.bsplines.ltexls.languagetool.LanguageToolChildProcessInterface
 import org.bsplines.ltexls.languagetool.LanguageToolHttpInterface
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerRejectedException
 import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnansweredException
@@ -42,6 +45,7 @@ import org.languagetool.markup.TextPart
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 
 @Suppress("TooManyFunctions", "LargeClass")
@@ -61,6 +65,11 @@ class DocumentChecker(
   // Shows an error message to the user. The server passes one that sends
   // window/showMessage to the client.
   private val showErrorMessage: (String) -> Unit = {},
+  // Starts the second process that checks with the bundled LanguageTool while
+  // the HTTP server cannot be reached (ltex.languageToolHttpServerOfflineFallback).
+  // The server passes LanguageToolChildProcess.start. Without it, the bundled
+  // LanguageTool is loaded in this process, where its memory cannot be released.
+  private val startOfflineFallbackProcess: (() -> LanguageToolChildProcess)? = null,
 ) {
   var lastCheckedDocument: LtexTextDocumentItem? = null
     private set
@@ -70,6 +79,29 @@ class DocumentChecker(
   // switching between the two does not reinitialize either. Created on the first
   // connection failure, so users who are never offline do not load it.
   private var offlineFallbackSettingsManager: SettingsManager? = null
+
+  // The second process in which offlineFallbackSettingsManager creates the
+  // bundled LanguageTool. Null before the first fallback, after the process was
+  // stopped, and when the bundled LanguageTool is loaded in this process.
+  private var offlineFallbackProcess: LanguageToolChildProcess? = null
+
+  // Set when the second process could not be started or failed. The bundled
+  // LanguageTool is then loaded in this process, for the rest of the session.
+  private var offlineFallbackProcessFailed = false
+
+  // When the HTTP server first answered after a fallback, from System.nanoTime.
+  // Null while the fallback is in use. The second process is stopped once this
+  // is long enough ago; see stopOfflineFallbackProcessIfOnlineFor.
+  private var onlineAgainSinceNanos: Long? = null
+
+  // When a check last used the fallback, from System.nanoTime. The second
+  // process is stopped once this is long enough ago, with or without an answer
+  // of the HTTP server; see stopOfflineFallbackProcessIfUnusedFor.
+  private var offlineFallbackLastUsedNanos: Long = 0
+
+  // Guards the five fields above: the check uses them on its thread, and the
+  // server stops the second process on another.
+  private val offlineFallbackLock = Any()
 
   // True from the first check that used the fallback until the HTTP server
   // answers again. Used to log the switch once in each direction.
@@ -460,6 +492,7 @@ class DocumentChecker(
 
     if (this.offlineFallbackActive) {
       this.offlineFallbackActive = false
+      synchronized(this.offlineFallbackLock) { this.onlineAgainSinceNanos = System.nanoTime() }
       Logging.LOGGER.info(
         I18n.format("languageToolHttpServerReachableAgain", settings.languageToolHttpServerUri),
       )
@@ -510,9 +543,28 @@ class DocumentChecker(
       localSettings = detectLanguageLocally(annotatedTextFragment, localSettings)
     }
 
+    synchronized(this.offlineFallbackLock) {
+      this.onlineAgainSinceNanos = null
+      this.offlineFallbackLastUsedNanos = System.nanoTime()
+
+      return try {
+        checkWithBundledLanguageTool(annotatedTextFragment, localSettings)
+      } catch (e: LanguageToolChildProcessException) {
+        Logging.LOGGER.warning(I18n.format("offlineFallbackProcessFailed", e.message))
+        stopOfflineFallbackProcess()
+        this.offlineFallbackProcessFailed = true
+        checkWithBundledLanguageTool(annotatedTextFragment, localSettings)
+      }
+    }
+  }
+
+  private fun checkWithBundledLanguageTool(
+    annotatedTextFragment: AnnotatedTextFragment,
+    localSettings: Settings,
+  ): List<LanguageToolRuleMatch> {
     val settingsManager: SettingsManager =
       this.offlineFallbackSettingsManager
-        ?: SettingsManager().also { this.offlineFallbackSettingsManager = it }
+        ?: createOfflineFallbackSettingsManager().also { this.offlineFallbackSettingsManager = it }
     settingsManager.settings = localSettings
 
     val languageToolInterface: LanguageToolInterface =
@@ -524,6 +576,78 @@ class DocumentChecker(
       }
 
     return languageToolInterface.check(annotatedTextFragment)
+  }
+
+  // Creates the SettingsManager of the offline fallback. Its bundled LanguageTool
+  // is created in a second process if the server passed a function that starts
+  // one, and in this process otherwise or after the second process failed.
+  private fun createOfflineFallbackSettingsManager(): SettingsManager {
+    val start: (() -> LanguageToolChildProcess)? = this.startOfflineFallbackProcess
+    if ((start == null) || this.offlineFallbackProcessFailed) return SettingsManager()
+
+    val process: LanguageToolChildProcess = start()
+    this.offlineFallbackProcess = process
+    Logging.LOGGER.info(I18n.format("offlineFallbackProcessStarted", process.pid))
+
+    return SettingsManager(
+      createBundledLanguageTool = { language: String, motherTongue: String, cacheSize: Long ->
+        LanguageToolChildProcessInterface(process, language, motherTongue, cacheSize)
+      },
+    )
+  }
+
+  // Whether the second process of the offline fallback runs.
+  val isOfflineFallbackProcessRunning: Boolean
+    get() = synchronized(this.offlineFallbackLock) { this.offlineFallbackProcess != null }
+
+  // Stops the second process of the offline fallback if the HTTP server first
+  // answered again at least the given time ago, and no check has used the
+  // fallback since. The server calls this once a minute.
+  fun stopOfflineFallbackProcessIfOnlineFor(milliseconds: Long) {
+    synchronized(this.offlineFallbackLock) {
+      val onlineAgainSinceNanos: Long = this.onlineAgainSinceNanos ?: return
+      if (this.offlineFallbackProcess == null) return
+      val onlineNanos: Long = System.nanoTime() - onlineAgainSinceNanos
+      if (onlineNanos < TimeUnit.MILLISECONDS.toNanos(milliseconds)) return
+
+      stopOfflineFallbackProcess()
+      Logging.LOGGER.info(
+        I18n.format(
+          "offlineFallbackProcessStopped",
+          TimeUnit.MILLISECONDS.toMinutes(milliseconds),
+        ),
+      )
+    }
+  }
+
+  // Stops the second process of the offline fallback if no check has used the
+  // fallback for the given time, such as when the user stopped writing while
+  // the HTTP server cannot be reached. The server calls this once a minute.
+  fun stopOfflineFallbackProcessIfUnusedFor(milliseconds: Long) {
+    synchronized(this.offlineFallbackLock) {
+      if (this.offlineFallbackProcess == null) return
+      val unusedNanos: Long = System.nanoTime() - this.offlineFallbackLastUsedNanos
+      if (unusedNanos < TimeUnit.MILLISECONDS.toNanos(milliseconds)) return
+
+      stopOfflineFallbackProcess()
+      Logging.LOGGER.info(
+        I18n.format(
+          "offlineFallbackProcessStoppedAsUnused",
+          TimeUnit.MILLISECONDS.toMinutes(milliseconds),
+        ),
+      )
+    }
+  }
+
+  // Stops the second process of the offline fallback, if there is one. The next
+  // fallback starts a new one.
+  fun stopOfflineFallbackProcess() {
+    synchronized(this.offlineFallbackLock) {
+      val process: LanguageToolChildProcess = this.offlineFallbackProcess ?: return
+      process.stop()
+      this.offlineFallbackProcess = null
+      this.offlineFallbackSettingsManager = null
+    }
   }
 
   private fun logTextToBeChecked(
