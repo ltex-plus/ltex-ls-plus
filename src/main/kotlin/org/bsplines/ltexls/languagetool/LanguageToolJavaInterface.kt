@@ -27,8 +27,6 @@ import org.languagetool.rules.patterns.AbstractPatternRule
 import org.xml.sax.SAXException
 import java.io.File
 import java.io.IOException
-import java.io.OutputStream
-import java.io.PrintStream
 import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 import javax.xml.parsers.ParserConfigurationException
@@ -105,22 +103,7 @@ class LanguageToolJavaInterface(
 
     val matches: List<RuleMatch> =
       try {
-        // workaround bugs like https://github.com/languagetool-org/languagetool/issues/3181,
-        // in which LT prints to stdout instead of stderr (this messes up the LSP communication
-        // and results in a deadlock) => temporarily discard output to stdout
-        val stdout: PrintStream = System.out
-        System.setOut(
-          PrintStream(
-            object : OutputStream() {
-              override fun write(b: Int) {
-              }
-            },
-            false,
-            "utf-8",
-          ),
-        )
-
-        try {
+        withLanguageToolStdoutSuppressed {
           languageTool.check(
             annotatedTextFragment.annotatedText,
             true,
@@ -129,8 +112,6 @@ class LanguageToolJavaInterface(
             JLanguageTool.Mode.ALL,
             ruleLevel,
           )
-        } finally {
-          System.setOut(stdout)
         }
       } catch (e: IOException) {
         Tools.rethrowCancellationException(e)

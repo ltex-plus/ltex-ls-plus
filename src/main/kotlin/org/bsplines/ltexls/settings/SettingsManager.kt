@@ -16,63 +16,57 @@ import org.bsplines.ltexls.tools.I18n
 import org.bsplines.ltexls.tools.Logging
 import java.util.logging.Level
 
-class SettingsManager {
-  private val settingsMap: MutableMap<String, Settings> = HashMap()
-  private val languageToolInterfaceMap: MutableMap<String, LanguageToolInterface?> = HashMap()
+class SettingsManager(
+  settings: Settings = Settings(),
+) {
+  private class CachedBackend(
+    val settings: Settings,
+    val backend: LanguageToolInterface?,
+  )
 
-  var languageToolInterface: LanguageToolInterface? = null
-    private set
-  var settings = Settings()
+  private val backends: MutableMap<String, CachedBackend> = HashMap()
+
+  var settings: Settings = settings
     set(value) {
-      val newLanguage: String = value.languageShortCode
-      val oldSettings: Settings? = this.settingsMap[newLanguage]
-
       field = value
-      this.settingsMap[newLanguage] = value
       Logging.setLogLevel(value.logLevel)
-
-      val settingsDifferencesRelevantForLanguageTool: Set<SettingsDifference> =
-        value.getDifferencesRelevantForLanguageTool(oldSettings)
-
-      val languageToolInterface: LanguageToolInterface? =
-        if (settingsDifferencesRelevantForLanguageTool.isEmpty()) {
-          this.languageToolInterfaceMap[newLanguage]
-        } else {
-          if (Logging.LOGGER.isLoggable(Level.FINE)) {
-            logDifferentSettings(newLanguage, settingsDifferencesRelevantForLanguageTool)
-          }
-
-          reinitializeLanguageToolInterface()
-          this.languageToolInterface
-        }
-
-      languageToolInterface?.allDisabledRules = value.allDisabledRules
-      languageToolInterface?.allDictionaries = value.allDictionaries
-      languageToolInterface?.languageToolOrgUsername = value.languageToolOrgUsername
-      languageToolInterface?.languageToolOrgApiKey = value.languageToolOrgApiKey
-      this.languageToolInterface = languageToolInterface
-      this.languageToolInterfaceMap[newLanguage] = languageToolInterface
     }
 
-  constructor() {
-    initialize()
-  }
-
-  constructor(settings: Settings) {
-    this.settings = settings
-    initialize()
-  }
-
-  private fun initialize() {
-    reinitializeLanguageToolInterface()
-
-    val language: String = this.settings.languageShortCode
-    this.settingsMap[language] = this.settings
-    this.languageToolInterfaceMap[language] = this.languageToolInterface
+  init {
     Logging.setLogLevel(settings.logLevel)
   }
 
-  private fun reinitializeLanguageToolInterface() {
+  // Startup defaults and settings used only for parsing or completion need no backend.
+  val languageToolInterface: LanguageToolInterface?
+    get() {
+      val settings: Settings = this.settings
+      val language: String = settings.languageShortCode
+      val cached: CachedBackend? = this.backends[language]
+      val differences: Set<SettingsDifference> =
+        if (cached?.settings === settings) {
+          emptySet()
+        } else {
+          settings.getDifferencesRelevantForLanguageTool(cached?.settings)
+        }
+      val backend: LanguageToolInterface? =
+        if (differences.isEmpty()) {
+          cached?.backend
+        } else {
+          if (Logging.LOGGER.isLoggable(Level.FINE)) {
+            logDifferentSettings(language, differences)
+          }
+          reinitializeLanguageToolInterface()
+        }
+
+      if (cached?.settings !== settings) this.backends[language] = CachedBackend(settings, backend)
+      backend?.allDisabledRules = settings.allDisabledRules
+      backend?.allDictionaries = settings.allDictionaries
+      backend?.languageToolOrgUsername = settings.languageToolOrgUsername
+      backend?.languageToolOrgApiKey = settings.languageToolOrgApiKey
+      return backend
+    }
+
+  private fun reinitializeLanguageToolInterface(): LanguageToolInterface? {
     val languageToolInterface: LanguageToolInterface =
       if (this.settings.languageToolHttpServerUri.isEmpty()) {
         LanguageToolJavaInterface(
@@ -89,10 +83,7 @@ class SettingsManager {
         )
       }
 
-    if (!languageToolInterface.isInitialized()) {
-      this.languageToolInterface = null
-      return
-    }
+    if (!languageToolInterface.isInitialized()) return null
 
     if (this.settings.languageModelRulesDirectory.isNotEmpty()) {
       languageToolInterface.activateLanguageModelRules(this.settings.languageModelRulesDirectory)
@@ -105,7 +96,7 @@ class SettingsManager {
     languageToolInterface.enableRules(this.settings.enabledRules)
     languageToolInterface.disableRules(RuleIdPattern.selectRuleIds(this.settings.disabledRules))
 
-    this.languageToolInterface = languageToolInterface
+    return languageToolInterface
   }
 
   companion object {

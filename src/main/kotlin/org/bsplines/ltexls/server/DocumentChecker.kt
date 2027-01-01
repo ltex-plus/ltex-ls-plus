@@ -16,6 +16,7 @@ import org.bsplines.ltexls.languagetool.LanguageToolHttpServerUnreachableExcepti
 import org.bsplines.ltexls.languagetool.LanguageToolInterface
 import org.bsplines.ltexls.languagetool.LanguageToolRuleMatch
 import org.bsplines.ltexls.languagetool.RuleIdPattern
+import org.bsplines.ltexls.languagetool.detectLanguageShortCodeLocally
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.AnnotatedTextSlicer
 import org.bsplines.ltexls.parsing.CacheStats
@@ -35,13 +36,9 @@ import org.bsplines.ltexls.tools.Logging
 import org.bsplines.ltexls.tools.Tools
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
-import org.languagetool.DetectedLanguage
-import org.languagetool.language.identifier.SimpleLanguageIdentifier
 import org.languagetool.markup.AnnotatedText
 import org.languagetool.markup.AnnotatedTextBuilder
 import org.languagetool.markup.TextPart
-import java.io.OutputStream
-import java.io.PrintStream
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
@@ -65,27 +62,6 @@ class DocumentChecker(
   // window/showMessage to the client.
   private val showErrorMessage: (String) -> Unit = {},
 ) {
-  private var simpleLanguageIdentifier: SimpleLanguageIdentifier
-
-  init {
-    // workaround bugs like https://github.com/languagetool-org/languagetool/issues/3181,
-    // in which LT prints to stdout instead of stderr (this messes up the LSP communication
-    // and results in a deadlock) => temporarily discard output to stdout
-    val stdout: PrintStream = System.out
-    System.setOut(
-      PrintStream(
-        object : OutputStream() {
-          override fun write(b: Int) {
-          }
-        },
-        false,
-        "utf-8",
-      ),
-    )
-    simpleLanguageIdentifier = SimpleLanguageIdentifier()
-    System.setOut(stdout)
-  }
-
   var lastCheckedDocument: LtexTextDocumentItem? = null
     private set
 
@@ -241,6 +217,13 @@ class DocumentChecker(
     var settings: Settings = codeFragment.settings
     this.lastRequestBackend = Backend.Configured
 
+    val codeLanguageId: String = codeFragment.codeLanguageId
+    if (shouldSkipCheck(codeLanguageId, settings, rangeStartPos)) {
+      Logging.LOGGER.fine(I18n.format("skippingTextCheckAsLtexHasBeenDisabled", codeLanguageId))
+      return FragmentCheck.Checked(emptyList())
+    }
+    if (this.isCheckStopped) return FragmentCheck.Skipped
+
     // On the HTTP path we let "auto" propagate to the server, which has a better
     // (ngram/fasttext) detector and honours preferredVariants. LanguageToolHttpInterface
     // back-fills codeFragment.languageShortCode from the response. Only the Java backend
@@ -259,16 +242,9 @@ class DocumentChecker(
         return FragmentCheck.Checked(emptyList())
       }
 
-    val codeLanguageId: String = codeFragment.codeLanguageId
-
-    if (shouldSkipCheck(codeLanguageId, settings, rangeStartPos)) {
-      Logging.LOGGER.fine(I18n.format("skippingTextCheckAsLtexHasBeenDisabled", codeLanguageId))
-      return FragmentCheck.Checked(emptyList())
-    } else if (settings.allDictionaries.values.any { it.contains("BsPlInEs") }) {
+    if (settings.allDictionaries.values.any { it.contains("BsPlInEs") }) {
       languageToolInterface.enableEasterEgg()
     }
-
-    if (this.isCheckStopped) return FragmentCheck.Skipped
 
     // The labels (text inside formulas) are checked in the same request,
     // appended after the text; their matches are mapped back to the formulas.
@@ -444,14 +420,8 @@ class DocumentChecker(
     annotatedTextFragment: AnnotatedTextFragment,
     settings: Settings,
   ): Settings {
-    val cleanText: String =
-      this.simpleLanguageIdentifier.cleanAndShortenText(
-        annotatedTextFragment.annotatedText.plainText,
-      )
-    val detectedLanguage: DetectedLanguage? =
-      this.simpleLanguageIdentifier.detectLanguage(cleanText, emptyList(), emptyList())
     val detectedCode: String =
-      detectedLanguage?.detectedLanguage?.shortCodeWithCountryAndVariant ?: "en-US"
+      detectLanguageShortCodeLocally(annotatedTextFragment.annotatedText.plainText) ?: "en-US"
     // SimpleLanguageIdentifier only returns bare codes (e.g. "en"); promote to the
     // first matching ltex.preferredVariants entry so LT's variant-specific spell-check
     // dictionary is activated rather than silently skipped.
