@@ -21,6 +21,7 @@ import org.languagetool.Languages
 import org.languagetool.ResultCache
 import org.languagetool.RuleMatchListener
 import org.languagetool.UserConfig
+import org.languagetool.markup.AnnotatedText
 import org.languagetool.rules.Rule
 import org.languagetool.rules.RuleMatch
 import org.languagetool.rules.patterns.AbstractPatternRule
@@ -72,10 +73,27 @@ class LanguageToolJavaInterface(
 
   override fun isInitialized(): Boolean = (this.languageTool != null)
 
-  @Suppress("INACCESSIBLE_TYPE")
   override fun checkInternal(
     annotatedTextFragment: AnnotatedTextFragment,
   ): List<LanguageToolRuleMatch> {
+    val matches: List<RuleMatch> =
+      checkAnnotatedText(
+        annotatedTextFragment.annotatedText,
+        annotatedTextFragment.codeFragment.settings.enablePickyRules,
+      ) { annotatedTextFragment.document.raiseExceptionIfCanceled() }
+
+    return matches.map { LanguageToolRuleMatch.fromLanguageTool(it, annotatedTextFragment) }
+  }
+
+  // Checks a text and returns the matches as LanguageTool reports them. The
+  // process that checks in place of an HTTP server that cannot be reached
+  // (LanguageToolChildProcessServer) calls this without a document.
+  @Suppress("INACCESSIBLE_TYPE")
+  fun checkAnnotatedText(
+    annotatedText: AnnotatedText,
+    enablePickyRules: Boolean,
+    raiseExceptionIfCanceled: () -> Unit,
+  ): List<RuleMatch> {
     val languageTool: JLanguageTool? = this.languageTool
 
     if (languageTool == null) {
@@ -87,16 +105,16 @@ class LanguageToolJavaInterface(
 
     val ruleMatchListener: RuleMatchListener? = null
     val ruleLevel: JLanguageTool.Level =
-      if (annotatedTextFragment.codeFragment.settings.enablePickyRules) {
+      if (enablePickyRules) {
         JLanguageTool.Level.PICKY
       } else {
         JLanguageTool.Level.DEFAULT
       }
 
-    annotatedTextFragment.document.raiseExceptionIfCanceled()
+    raiseExceptionIfCanceled()
     languageTool.setCheckCancelledCallback(
       JLanguageTool.CheckCancelledCallback {
-        annotatedTextFragment.document.raiseExceptionIfCanceled()
+        raiseExceptionIfCanceled()
         false
       },
     )
@@ -105,7 +123,7 @@ class LanguageToolJavaInterface(
       try {
         withLanguageToolStdoutSuppressed {
           languageTool.check(
-            annotatedTextFragment.annotatedText,
+            annotatedText,
             true,
             JLanguageTool.ParagraphHandling.NORMAL,
             ruleMatchListener,
@@ -119,14 +137,8 @@ class LanguageToolJavaInterface(
         return emptyList()
       }
 
-    annotatedTextFragment.document.raiseExceptionIfCanceled()
-    val result = ArrayList<LanguageToolRuleMatch>()
-
-    for (match: RuleMatch in matches) {
-      result.add(LanguageToolRuleMatch.fromLanguageTool(match, annotatedTextFragment))
-    }
-
-    return result
+    raiseExceptionIfCanceled()
+    return matches
   }
 
   @Suppress("INACCESSIBLE_TYPE")

@@ -11,6 +11,7 @@ package org.bsplines.ltexls.server
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.bsplines.ltexls.client.LtexLanguageClient
+import org.bsplines.ltexls.languagetool.LanguageToolChildProcess
 import org.bsplines.ltexls.parsing.FragmentCache
 import org.bsplines.ltexls.settings.SettingsManager
 import org.bsplines.ltexls.tools.I18n
@@ -75,6 +76,7 @@ class LtexLanguageServer :
       showErrorMessage = {
         this.languageClient?.showMessage(MessageParams(MessageType.Error, it))
       },
+      startOfflineFallbackProcess = { LanguageToolChildProcess.start() },
     )
   val codeActionProvider = CodeActionProvider(this.settingsManager)
   val completionListProvider = CompletionListProvider(this.settingsManager)
@@ -111,7 +113,10 @@ class LtexLanguageServer :
     // longer than ltex.paragraphCacheTtlMinutes are dropped; every cache hit
     // refreshes an entry, so actively edited documents stay warm.
     this.fragmentCacheSweeper.scheduleAtFixedRate(
-      { sweepFragmentCache() },
+      {
+        sweepFragmentCache()
+        stopIdleOfflineFallbackProcess()
+      },
       FRAGMENT_CACHE_SWEEP_INTERVAL_SECONDS,
       FRAGMENT_CACHE_SWEEP_INTERVAL_SECONDS,
       TimeUnit.SECONDS,
@@ -129,6 +134,24 @@ class LtexLanguageServer :
       this.fragmentCache.evictIdleOlderThan(ttlMillis)
     } catch (e: RuntimeException) {
       Logging.LOGGER.warning("Fragment cache sweep failed: $e")
+    }
+  }
+
+  // Stops the second process of the offline fallback once the HTTP server has
+  // been reachable again for OFFLINE_FALLBACK_PROCESS_STOP_DELAY_MINUTES, or no
+  // check has used the fallback for OFFLINE_FALLBACK_PROCESS_UNUSED_MINUTES.
+  // Wrapped for the same reason as sweepFragmentCache.
+  @Suppress("TooGenericExceptionCaught")
+  private fun stopIdleOfflineFallbackProcess() {
+    try {
+      this.documentChecker.stopOfflineFallbackProcessIfOnlineFor(
+        OFFLINE_FALLBACK_PROCESS_STOP_DELAY_MINUTES * MILLIS_PER_MINUTE,
+      )
+      this.documentChecker.stopOfflineFallbackProcessIfUnusedFor(
+        OFFLINE_FALLBACK_PROCESS_UNUSED_MINUTES * MILLIS_PER_MINUTE,
+      )
+    } catch (e: RuntimeException) {
+      Logging.LOGGER.warning("Stopping the offline fallback process failed: $e")
     }
   }
 
@@ -274,6 +297,7 @@ class LtexLanguageServer :
   override fun shutdown(): CompletableFuture<Any> {
     Logging.LOGGER.info(I18n.format("shuttingDownLtexLs"))
     this.fragmentCacheSweeper.shutdownNow()
+    this.documentChecker.stopOfflineFallbackProcess()
     this.singleThreadExecutorService.shutdown()
 
     // should return null according to LSP specification, but return empty object instead,
@@ -297,6 +321,8 @@ class LtexLanguageServer :
   companion object {
     private const val FRAGMENT_CACHE_SWEEP_INTERVAL_SECONDS = 60L
     private const val MILLIS_PER_MINUTE = 60_000L
+    private const val OFFLINE_FALLBACK_PROCESS_STOP_DELAY_MINUTES = 5L
+    private const val OFFLINE_FALLBACK_PROCESS_UNUSED_MINUTES = 15L
 
     // The path with symbolic links resolved. A document need not exist yet, so the
     // links are resolved in the longest leading part of the path that exists, and

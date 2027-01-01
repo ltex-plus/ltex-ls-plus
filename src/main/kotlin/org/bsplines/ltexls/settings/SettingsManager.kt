@@ -18,6 +18,11 @@ import java.util.logging.Level
 
 class SettingsManager(
   settings: Settings = Settings(),
+  // Creates the backend for the bundled LanguageTool from the language, the
+  // mother tongue and the size of the sentence cache. DocumentChecker passes a
+  // function that creates it in a second process for the offline fallback.
+  private val createBundledLanguageTool: (String, String, Long) -> LanguageToolInterface =
+    ::LanguageToolJavaInterface,
 ) {
   private class CachedBackend(
     val settings: Settings,
@@ -69,7 +74,7 @@ class SettingsManager(
   private fun reinitializeLanguageToolInterface(): LanguageToolInterface? {
     val languageToolInterface: LanguageToolInterface =
       if (this.settings.languageToolHttpServerUri.isEmpty()) {
-        LanguageToolJavaInterface(
+        this.createBundledLanguageTool(
           this.settings.languageShortCode,
           this.settings.motherTongueShortCode,
           this.settings.sentenceCacheSize,

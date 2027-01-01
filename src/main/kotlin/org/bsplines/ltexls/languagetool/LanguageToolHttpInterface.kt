@@ -385,7 +385,7 @@ class LanguageToolHttpInterface(
         e
       }
 
-    private fun convertAnnotatedTextToJson(annotatedText: AnnotatedText): JsonElement {
+    internal fun convertAnnotatedTextToJson(annotatedText: AnnotatedText): JsonElement {
       val jsonDataAnnotation = JsonArray()
       val parts: List<TextPart> = annotatedText.parts
       var i = 0
