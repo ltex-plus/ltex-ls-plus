@@ -9,20 +9,9 @@
 package org.bsplines.ltexls.languagetool
 
 import org.languagetool.language.identifier.SimpleLanguageIdentifier
-import java.io.OutputStream
-import java.io.PrintStream
 
 private val identifier: SimpleLanguageIdentifier by lazy {
-  // Some LanguageTool modules print to stdout during initialization, which corrupts stdio LSP.
-  val stdout: PrintStream = System.out
-  PrintStream(OutputStream.nullOutputStream()).use { sink ->
-    System.setOut(sink)
-    try {
-      SimpleLanguageIdentifier()
-    } finally {
-      System.setOut(stdout)
-    }
-  }
+  withLanguageToolStdoutSuppressed { SimpleLanguageIdentifier() }
 }
 
 internal fun detectLanguageShortCodeLocally(text: String): String? {
