@@ -13,6 +13,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.bsplines.ltexls.tools.Logging
+import org.bsplines.ltexls.tools.UnusedHeap
 import org.languagetool.markup.AnnotatedText
 import org.languagetool.markup.AnnotatedTextBuilder
 import org.languagetool.rules.RuleMatch
@@ -173,6 +174,7 @@ class LanguageToolChildProcessServer {
     fun main(arguments: Array<String>) {
       val output: PrintStream = System.out
       System.setOut(System.err)
+      UnusedHeap.returnToOperatingSystem()
       LanguageToolChildProcessServer().run(
         BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8)),
         OutputStreamWriter(output, StandardCharsets.UTF_8),
